@@ -33,7 +33,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Only this job can mint the OIDC token for npm provenance; it runs no install scripts.
+    # Only this job can mint the OIDC token: npm trusted publishing (no npm token) and provenance.
+    # It runs no install scripts.
     permissions:
       contents: read
       id-token: write
@@ -60,5 +61,3 @@ jobs:
             *-*) npm publish --provenance --tag next ;;
             *) npm publish --provenance ;;
           esac
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
