@@ -1,0 +1,14 @@
+{
+  "query": "SELECT throwIf(number = 5000, 'héllo 世界 ünïcödé') FROM numbers(10000) SETTINGS max_block_size=1000 FORMAT Native",
+  "url_params": "",
+  "status": 200,
+  "headers": {
+    "content-type": "application/octet-stream",
+    "x-clickhouse-format": "Native",
+    "x-clickhouse-exception-tag": "ktcjtabxdwrtcmqo"
+  },
+  "curl_exit": 18,
+  "trimmed": "not trimmed (5755 bytes): 5 Native blocks of 1000 rows, then the exception trailer",
+  "tcp_message": "héllo 世界 ünïcödé: while executing 'FUNCTION throwIf(equals(__table1.number, 5000_UInt16) :: 0, 'héllo 世界 ünïcödé'_String :: 2) -> throwIf(equals(__table1.number, 5000_UInt16), 'héllo 世界 ünïcödé'_String) UInt8 : 1'",
+  "note": "tcp_message: the message the same query gives over TCP (asserted live by test/integration/http-params.test.ts)"
+}

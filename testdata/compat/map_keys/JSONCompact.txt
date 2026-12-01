@@ -1,0 +1,55 @@
+{
+	"meta":
+	[
+		{
+			"name": "m_arr",
+			"type": "Map(Array(String), UInt8)"
+		},
+		{
+			"name": "m_tuple",
+			"type": "Map(Tuple(Int64, String, Nullable(UInt8), Date, Float64, Bool, UUID, IPv4, Enum8('a' = 1), Decimal(9, 2), DateTime('UTC'), FixedString(3), Float32), UInt8)"
+		},
+		{
+			"name": "m_one",
+			"type": "Map(Tuple(UInt8), UInt8)"
+		},
+		{
+			"name": "m_named",
+			"type": "Map(Tuple(a UInt8, b Array(String)), UInt8)"
+		},
+		{
+			"name": "m_map",
+			"type": "Map(Array(Map(String, Array(Nullable(UInt8)))), UInt8)"
+		},
+		{
+			"name": "m_nested",
+			"type": "Map(Array(Array(UInt8)), UInt8)"
+		},
+		{
+			"name": "m_lc",
+			"type": "Map(LowCardinality(String), UInt8)"
+		},
+		{
+			"name": "m_dt64",
+			"type": "Map(DateTime64(3, 'UTC'), UInt8)"
+		},
+		{
+			"name": "m_float",
+			"type": "Map(Float64, UInt8)"
+		}
+	],
+
+	"data":
+	[
+		[{"['a\\'b','c\\\\d','e\\0\u0001\\b\\t\\n\\f\\r\/\"�']":1}, {"(-1,'x',NULL,'2024-01-02',nan,true,'61f0c404-5cb3-11e7-907b-a6006ad3dba0','1.2.3.4','a',1.5,'1970-01-01 00:00:00','ab\\0',0.1)":1}, {"(1)":1}, {"(1,['x'])":1}, {"[{'k':[1,NULL]}]":1}, {"[[1],[]]":1,"[[2]]":2}, {"lc":1}, {"2024-01-01 00:00:00.500":1}, {"nan":1,"-0":2,"inf":3}]
+	],
+
+	"rows": 1,
+
+	"statistics":
+	{
+		"elapsed": 0.00177206,
+		"rows_read": 1,
+		"bytes_read": 1
+	}
+}

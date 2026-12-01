@@ -1,0 +1,6 @@
+{
+	"row_1": {"ni32":null,"ns":null,"nu64":null,"ndt":"2023-11-15 07:13:20","ndec":0,"nf":null,"lc":"0","lcn":null,"lcnu64":0,"nfs":"ab"},
+	"row_2": {"ni32":1,"ns":"1","nu64":1000000000000,"ndt":null,"ndec":null,"nf":null,"lc":"1","lcn":"v1","lcnu64":1,"nfs":"ab"},
+	"row_3": {"ni32":null,"ns":null,"nu64":2000000000000,"ndt":"2023-11-15 07:13:22","ndec":2,"nf":null,"lc":"0","lcn":"v0","lcnu64":null,"nfs":null},
+	"row_4": {"ni32":3,"ns":"3","nu64":null,"ndt":null,"ndec":3,"nf":null,"lc":"1","lcn":null,"lcnu64":3,"nfs":"ab"}
+}

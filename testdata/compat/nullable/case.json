@@ -1,0 +1,89 @@
+{
+  "name": "nullable",
+  "sql": "SELECT if(n % 2 = 0, NULL, n) AS ni32, CAST(if(n % 2 = 0, NULL, toString(n)) AS Nullable(String)) AS ns,\n      if(n % 3 = 0, NULL, toUInt64(n) * 1000000000000) AS nu64,\n      if(n % 2 = 1, NULL, toDateTime(1700000000 + n, 'Asia/Tokyo')) AS ndt,\n      if(n = 1, NULL, toDecimal64(n, 3)) AS ndec,\n      CAST(if(n % 2 = 0, NULL, toFloat64(n) / 0) AS Nullable(Float64)) AS nf,\n      toLowCardinality(toString(n % 2)) AS lc,\n      CAST(if(n % 3 = 0, NULL, concat('v', toString(n % 2))) AS LowCardinality(Nullable(String))) AS lcn,\n      CAST(if(n = 2, NULL, toUInt64(n)) AS LowCardinality(Nullable(UInt64))) AS lcnu64,\n      CAST(if(n = 2, NULL, toFixedString('ab', 2)) AS Nullable(FixedString(2))) AS nfs\n      FROM (SELECT toInt32(number) AS n FROM numbers(4))",
+  "settings": {
+    "allow_suspicious_low_cardinality_types": 1
+  },
+  "serverVersion": "26.8.47",
+  "timezone": "America/New_York",
+  "serverSettings": {
+    "bool_false_representation": "false",
+    "bool_true_representation": "true",
+    "date_time_64_output_format_cut_trailing_zeros_align_to_groups_of_thousands": "0",
+    "date_time_output_format": "simple",
+    "format_json_object_each_row_column_for_object_name": "",
+    "low_cardinality_allow_in_native_format": "1",
+    "output_format_always_write_decimal_point_in_float_and_decimal": "0",
+    "output_format_decimal_trailing_zeros": "0",
+    "output_format_float_precision": "0",
+    "output_format_json_array_of_rows": "0",
+    "output_format_json_escape_forward_slashes": "1",
+    "output_format_json_map_as_array_of_tuples": "0",
+    "output_format_json_named_tuples_as_objects": "1",
+    "output_format_json_pretty_print": "1",
+    "output_format_json_quote_64bit_floats": "0",
+    "output_format_json_quote_64bit_integers": "0",
+    "output_format_json_quote_decimals": "0",
+    "output_format_json_quote_denormals": "0",
+    "output_format_json_skip_null_value_in_named_tuples": "0",
+    "output_format_json_validate_utf8": "0",
+    "output_format_trim_fixed_string": "0",
+    "output_format_values_escape_quote_with_quote": "0",
+    "output_format_write_statistics": "1",
+    "rows_before_aggregation": "0",
+    "session_timezone": ""
+  },
+  "columns": [
+    {
+      "name": "ni32",
+      "type": "Nullable(Int32)"
+    },
+    {
+      "name": "ns",
+      "type": "Nullable(String)"
+    },
+    {
+      "name": "nu64",
+      "type": "Nullable(UInt64)"
+    },
+    {
+      "name": "ndt",
+      "type": "Nullable(DateTime('Asia/Tokyo'))"
+    },
+    {
+      "name": "ndec",
+      "type": "Nullable(Decimal(18, 3))"
+    },
+    {
+      "name": "nf",
+      "type": "Nullable(Float64)"
+    },
+    {
+      "name": "lc",
+      "type": "LowCardinality(String)"
+    },
+    {
+      "name": "lcn",
+      "type": "LowCardinality(Nullable(String))"
+    },
+    {
+      "name": "lcnu64",
+      "type": "LowCardinality(Nullable(UInt64))"
+    },
+    {
+      "name": "nfs",
+      "type": "Nullable(FixedString(2))"
+    }
+  ],
+  "blocks": 1,
+  "totals": false,
+  "extremes": false,
+  "profileInfo": {
+    "rows": "4",
+    "blocks": "1",
+    "bytes": "11849",
+    "appliedLimit": false,
+    "rowsBeforeLimit": "0",
+    "calculatedRowsBeforeLimit": true
+  }
+}

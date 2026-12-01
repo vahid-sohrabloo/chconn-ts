@@ -1,0 +1,70 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "files": { "includes": ["src/**", "test/**", "*.ts", "*.json"] },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "linter": { "enabled": true, "rules": { "preset": "recommended" } },
+  "overrides": [
+    {
+      "includes": [
+        "src/columns/**",
+        "src/format/**",
+        "src/compress/**",
+        "src/protocol/**",
+        "src/client/**"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "Buffer": "Node-only global: src/columns, format, compress, protocol and client must stay runtime-agnostic.",
+                  "process": "Node-only global: src/columns, format, compress, protocol and client must stay runtime-agnostic.",
+                  "setImmediate": "Node-only global: src/columns, format, compress, protocol and client must stay runtime-agnostic.",
+                  "clearImmediate": "Node-only global: src/columns, format, compress, protocol and client must stay runtime-agnostic.",
+                  "__dirname": "Node-only global: src/columns, format, compress, protocol and client must stay runtime-agnostic.",
+                  "__filename": "Node-only global: src/columns, format, compress, protocol and client must stay runtime-agnostic.",
+                  "require": "Node-only global: src/columns, format, compress, protocol and client must stay runtime-agnostic.",
+                  "module": "Node-only global: src/columns, format, compress, protocol and client must stay runtime-agnostic.",
+                  "global": "Node-only global: src/columns, format, compress, protocol and client must stay runtime-agnostic."
+                }
+              }
+            },
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*"],
+                    "message": "src/columns, src/format, src/compress, src/protocol and src/client must stay runtime-agnostic: no node:* imports."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/compat/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*", "!node:stream", "!node:crypto", "!node:buffer"],
+                    "message": "src/compat may import node:stream, node:crypto and node:buffer only."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

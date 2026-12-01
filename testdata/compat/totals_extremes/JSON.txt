@@ -1,0 +1,89 @@
+{
+	"meta":
+	[
+		{
+			"name": "k",
+			"type": "UInt8"
+		},
+		{
+			"name": "c",
+			"type": "UInt64"
+		},
+		{
+			"name": "s",
+			"type": "UInt64"
+		},
+		{
+			"name": "a",
+			"type": "Array(UInt8)"
+		},
+		{
+			"name": "t",
+			"type": "Tuple(p UInt64, q String)"
+		}
+	],
+
+	"data":
+	[
+		{
+			"k": 0,
+			"c": 4,
+			"s": 18,
+			"a": [0],
+			"t": {
+				"p": 0,
+				"q": "x"
+			}
+		},
+		{
+			"k": 1,
+			"c": 3,
+			"s": 12,
+			"a": [1],
+			"t": {
+				"p": 1,
+				"q": "x"
+			}
+		}
+	],
+
+	"totals":
+	{
+		"k": 0,
+		"c": 10,
+		"s": 45,
+		"a": [0],
+		"t": {"p":0,"q":"x"}
+	},
+
+	"extremes":
+	{
+		"min":
+		{
+			"k": 0,
+			"c": 3,
+			"s": 12,
+			"a": [0],
+			"t": {"p":0,"q":"x"}
+		},
+		"max":
+		{
+			"k": 1,
+			"c": 4,
+			"s": 18,
+			"a": [1],
+			"t": {"p":1,"q":"x"}
+		}
+	},
+
+	"rows": 2,
+
+	"rows_before_limit_at_least": 3,
+
+	"statistics":
+	{
+		"elapsed": 0.002405949,
+		"rows_read": 10,
+		"bytes_read": 80
+	}
+}

@@ -1,0 +1,160 @@
+{
+	"meta":
+	[
+		{
+			"name": "k",
+			"type": "UInt8"
+		},
+		{
+			"name": "s",
+			"type": "SimpleAggregateFunction(sum, UInt64)"
+		},
+		{
+			"name": "mx",
+			"type": "SimpleAggregateFunction(max, Nullable(Int32))"
+		},
+		{
+			"name": "a",
+			"type": "SimpleAggregateFunction(groupArrayArray, Array(String))"
+		},
+		{
+			"name": "lc",
+			"type": "SimpleAggregateFunction(anyLast, LowCardinality(String))"
+		},
+		{
+			"name": "as_array",
+			"type": "Array(SimpleAggregateFunction(sum, UInt64))"
+		},
+		{
+			"name": "m",
+			"type": "Map(SimpleAggregateFunction(anyLast, LowCardinality(String)), SimpleAggregateFunction(sum, UInt64))"
+		},
+		{
+			"name": "p",
+			"type": "SimpleAggregateFunction(any, Point)"
+		},
+		{
+			"name": "mp",
+			"type": "SimpleAggregateFunction(sumMap, Map(UInt8, UInt64))"
+		},
+		{
+			"name": "aa",
+			"type": "Array(SimpleAggregateFunction(groupArrayArray, Array(String)))"
+		},
+		{
+			"name": "ap",
+			"type": "Array(SimpleAggregateFunction(any, Point))"
+		},
+		{
+			"name": "amp",
+			"type": "Array(SimpleAggregateFunction(sumMap, Map(UInt8, UInt64)))"
+		}
+	],
+
+	"data":
+	[
+		{
+			"k": 1,
+			"s": 18446744073709551615,
+			"mx": null,
+			"a": ["a"],
+			"lc": "x",
+			"as_array": [18446744073709551615],
+			"m": {
+				"x": 18446744073709551615
+			},
+			"p": [
+				1,
+				2
+			],
+			"mp": {
+				"1": 2
+			},
+			"aa": [
+				["a"]
+			],
+			"ap": [
+				[
+					1,
+					2
+				]
+			],
+			"amp": [
+				{
+					"1": 2
+				}
+			]
+		},
+		{
+			"k": 2,
+			"s": 1,
+			"mx": -5,
+			"a": [],
+			"lc": "y",
+			"as_array": [1],
+			"m": {
+				"y": 1
+			},
+			"p": [
+				0,
+				0
+			],
+			"mp": {},
+			"aa": [
+				[]
+			],
+			"ap": [
+				[
+					0,
+					0
+				]
+			],
+			"amp": [
+				{}
+			]
+		},
+		{
+			"k": 3,
+			"s": 0,
+			"mx": 2147483647,
+			"a": ["b","c"],
+			"lc": "",
+			"as_array": [0],
+			"m": {
+				"": 0
+			},
+			"p": [
+				-1.5,
+				3
+			],
+			"mp": {
+				"3": 4,
+				"5": 6
+			},
+			"aa": [
+				["b","c"]
+			],
+			"ap": [
+				[
+					-1.5,
+					3
+				]
+			],
+			"amp": [
+				{
+					"3": 4,
+					"5": 6
+				}
+			]
+		}
+	],
+
+	"rows": 3,
+
+	"statistics":
+	{
+		"elapsed": 0.003606223,
+		"rows_read": 3,
+		"bytes_read": 221
+	}
+}

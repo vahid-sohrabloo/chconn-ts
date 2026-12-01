@@ -1,0 +1,37 @@
+# Changelog
+
+chconn follows [Semantic Versioning](https://semver.org/). While it is 0.x, a minor version may break the API; a patch version does not.
+
+## 0.1.0
+
+The first release. A zero-dependency ClickHouse client for TypeScript, ported from the Go driver [chconn](https://github.com/vahid-sohrabloo/chconn). Node.js 24 or later; Bun and Deno run it too. ESM and CommonJS builds, each with type declarations.
+
+### Core (`chconn`)
+
+- **Columns.** A typed column class per ClickHouse type, with `createColumn(type)`, `parseType` and `formatType`: integers up to 256 bits (64-bit and wider are always `bigint`), floats, `Bool`, `String`, `FixedString`, `Date`, `Date32`, `DateTime`, `DateTime64`, `UUID`, `IPv4`, `IPv6`, `Enum8`/`Enum16`, `Decimal`, `Nullable`, `Array`, `Map`, `Tuple` (named and unnamed), `LowCardinality`, `Nested`, and `Nothing`.
+- **Native format.** `NativeReader` and `NativeWriter` read and write ClickHouse Native blocks over any chunked byte source or sink.
+- **TCP client.** `connect`, `createPool` and `TcpConnection` over the native protocol (`clickhouse://`, `clickhouses://` with TLS), with LZ4 or ZSTD compression (`compression: "lz4" | "zstd"`; ZSTD uses `node:zlib`, so on Bun or Deno it works only where their `node:zlib` has ZSTD). Results are async iterables of `Block`s; inserts take a block of columns or an `InsertStream` with back-pressure (`append` returns `false` when a block is queued). Server-side query parameters (`{name:Type}`), cancel with an `AbortSignal` or by leaving the loop, server logs, progress, profile events, totals and extremes.
+- **HTTP client.** The same API over `http://` and `https://` (`HttpConnection`), carrying Native blocks, with optional LZ4 or ZSTD compression (the server answers with LZ4 frames over HTTP, so ZSTD applies to inserts), sessions, roles, custom headers, a path prefix and keep-alive. The README lists every TCP/HTTP difference.
+- **JSONEachRow inserts** of plain objects on both transports; over HTTP the rows may be streamed from an `AsyncIterable`.
+- **Errors.** `ClickHouseError` (server code, name and message), `ConnectionError`, `DecodeError`, `ProtocolError`, `UnsupportedTypeError`, pool and statement errors, all extending `ChconnError`. Credentials never appear in URLs, errors or logs.
+
+### Compatibility layer (`chconn/compat`)
+
+- A drop-in replacement for the commonly used surface of `@clickhouse/client` 1.25.0: `createClient`, `query()` with `ResultSet` (`text`, `json`, `stream`), `insert()`, `command()`, `exec()`, `ping()` and `close()`.
+- Over HTTP it sends the official client's requests (except compression and credentials), so results are the same under any format and settings.
+- Over TCP (`clickhouse://`) it renders the five JSON formats from Native blocks, byte for byte as ClickHouse prints them. `json()` and stream rows' `json()` build the values that text parses to straight from the blocks, unless the client has a `json.parse` of its own.
+- Known differences are listed in the README and in [Differences](docs/compat-differences.md).
+
+### Behaviour settled for this release
+
+- **Settings over TCP are sent as the HTTP interface reads them.** Each setting goes out as an important custom setting with its value as a string literal, so the server parses its text (`4`, `'10G'`, `'hash'`). An unknown name now fails with `UNKNOWN_SETTING` (115), as over HTTP, where earlier builds had the server ignore it: a typo, an HTTP-only parameter such as `session_id`, or a setting the connected server does not have now fails the statement. A name with a custom-setting prefix (`SQL_`) sets a custom setting.
+- **A TCP connection is closed after a server error that may have left it unreadable:** an error before any other reply to a statement that sent a setting value not yet accepted on that connection, or a `READONLY` (164) or constraint (452) error. A pool opens a new one. This avoids hangs on 25.8 and 26.2.
+- **`MaxPendingBytesError`** (exported at the root, extends `DecodeError`): a result block larger than `ConnectOptions.maxPendingBytes` (default 256 MiB) fails the statement on both transports. Over HTTP the option was not applied before, and a block over the fixed cap was reported as `ConnectionError` `ECONNRESET`.
+- **A `Date` in an array parameter is sent as its quoted epoch**, which every server reads the same way. Within the second before 1970 it stays bare, and only 26.8 reads it (see the README). A `Date` with milliseconds in an `Array(DateTime)` parameter is now refused, as at the top level, where 26.8 used to truncate it to the second.
+- **New types:** `IntervalNanosecond` … `IntervalYear`, `BFloat16`, `Time`, `Time64(p)`, `SimpleAggregateFunction(f, T)`, the geo types (`Point`, `Ring`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon`) and the empty `Tuple()`, in the core and in compat's TCP JSON renderer.
+- **Not supported yet:** `Variant`, `Dynamic`, `JSON` and `AggregateFunction` throw `UnsupportedTypeError`.
+- **Performance:** a fast path for short ASCII strings on write, string columns decoded in one pass and, where the data allows, with one native `TextDecoder` call per column, a cache of decoded `LowCardinality` dictionary values, and fewer per-row allocations in compat. The core is faster than `@clickhouse/client` on every workload: about 7x on a 5M-row select, 3x on its insert and 1.2 to 1.6x on a 200-column table. compat runs at about the same speed as the official client.
+
+### Tested against
+
+ClickHouse 25.8, 26.3 and 26.8 on Node.js 24, and 26.8 on Node.js 26. Behaviour that differs between these servers is listed in the README.

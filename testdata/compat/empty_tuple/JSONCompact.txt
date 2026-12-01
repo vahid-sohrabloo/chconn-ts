@@ -1,0 +1,60 @@
+{
+	"meta":
+	[
+		{
+			"name": "t",
+			"type": "Tuple()"
+		},
+		{
+			"name": "a",
+			"type": "Array(Tuple())"
+		},
+		{
+			"name": "aa",
+			"type": "Array(Array(Tuple()))"
+		},
+		{
+			"name": "nested",
+			"type": "Tuple(UInt64, Tuple())"
+		},
+		{
+			"name": "named",
+			"type": "Tuple(e Tuple(), s String)"
+		},
+		{
+			"name": "m",
+			"type": "Map(String, Tuple())"
+		},
+		{
+			"name": "mk",
+			"type": "Map(Tuple(), UInt8)"
+		},
+		{
+			"name": "mak",
+			"type": "Map(Array(Tuple()), UInt8)"
+		},
+		{
+			"name": "n",
+			"type": "Nullable(Tuple())"
+		},
+		{
+			"name": "an",
+			"type": "Array(Nullable(Tuple()))"
+		}
+	],
+
+	"data":
+	[
+		[[], [[],[]], [[[]],[]], [0,[]], {"e":[],"s":"x"}, {"k":[]}, {"()":1}, {"[()]":1}, null, [null]],
+		[[], [[],[]], [[[]],[]], [1,[]], {"e":[],"s":"x"}, {"k":[]}, {"()":1}, {"[()]":1}, [], [[]]]
+	],
+
+	"rows": 2,
+
+	"statistics":
+	{
+		"elapsed": 0.003431955,
+		"rows_read": 2,
+		"bytes_read": 16
+	}
+}

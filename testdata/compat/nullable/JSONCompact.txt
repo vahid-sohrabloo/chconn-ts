@@ -1,0 +1,62 @@
+{
+	"meta":
+	[
+		{
+			"name": "ni32",
+			"type": "Nullable(Int32)"
+		},
+		{
+			"name": "ns",
+			"type": "Nullable(String)"
+		},
+		{
+			"name": "nu64",
+			"type": "Nullable(UInt64)"
+		},
+		{
+			"name": "ndt",
+			"type": "Nullable(DateTime('Asia\/Tokyo'))"
+		},
+		{
+			"name": "ndec",
+			"type": "Nullable(Decimal(18, 3))"
+		},
+		{
+			"name": "nf",
+			"type": "Nullable(Float64)"
+		},
+		{
+			"name": "lc",
+			"type": "LowCardinality(String)"
+		},
+		{
+			"name": "lcn",
+			"type": "LowCardinality(Nullable(String))"
+		},
+		{
+			"name": "lcnu64",
+			"type": "LowCardinality(Nullable(UInt64))"
+		},
+		{
+			"name": "nfs",
+			"type": "Nullable(FixedString(2))"
+		}
+	],
+
+	"data":
+	[
+		[null, null, null, "2023-11-15 07:13:20", 0, null, "0", null, 0, "ab"],
+		[1, "1", 1000000000000, null, null, null, "1", "v1", 1, "ab"],
+		[null, null, 2000000000000, "2023-11-15 07:13:22", 2, null, "0", "v0", null, null],
+		[3, "3", null, null, 3, null, "1", null, 3, "ab"]
+	],
+
+	"rows": 4,
+
+	"statistics":
+	{
+		"elapsed": 0.002490576,
+		"rows_read": 4,
+		"bytes_read": 32
+	}
+}

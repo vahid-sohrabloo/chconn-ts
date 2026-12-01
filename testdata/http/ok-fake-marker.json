@@ -1,0 +1,11 @@
+{
+  "query": "SELECT number, '\\r\\n__exception__\\r\\nabcdefghijklmnop\\r\\nCode: 1. DB::Exception: fake\\n288 abcdefghijklmnop\\r\\n__exception__\\r\\n' AS s FROM numbers(3) FORMAT Native",
+  "url_params": "",
+  "status": 200,
+  "headers": {
+    "content-type": "application/octet-stream",
+    "x-clickhouse-format": "Native",
+    "x-clickhouse-exception-tag": "jabaultcqnlzqyox"
+  },
+  "curl_exit": 0
+}

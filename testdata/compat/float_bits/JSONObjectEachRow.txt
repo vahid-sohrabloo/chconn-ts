@@ -1,0 +1,3 @@
+{
+	"row_1": {"neg_nan":null,"neg_zero":-0,"f32_min_denormal":1e-45,"f32_neg_min_normal":-1.1754944e-38}
+}

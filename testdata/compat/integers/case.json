@@ -1,0 +1,99 @@
+{
+  "name": "integers",
+  "sql": "SELECT\n      CAST(arrayJoin([-128, 0, 127]) AS Int8) AS i8,\n      CAST(-32768 + 0 AS Int16) AS i16, toInt32(-2147483648) AS i32,\n      arrayJoin([toInt64(-9223372036854775808), toInt64(9223372036854775807), toInt64(0)]) AS i64,\n      toInt128('-170141183460469231731687303715884105728') AS i128,\n      toInt256('-57896044618658097711785492504343953926634992332820282019728792003956564819968') AS i256,\n      toUInt8(255) AS u8, toUInt16(65535) AS u16, toUInt32(4294967295) AS u32,\n      toUInt64('18446744073709551615') AS u64,\n      toUInt128('340282366920938463463374607431768211455') AS u128,\n      toUInt256('115792089237316195423570985008687907853269984665640564039457584007913129639935') AS u256,\n      toUInt64(9007199254740993) AS u64_unsafe\n      ORDER BY i8, i64",
+  "settings": {},
+  "serverVersion": "26.8.47",
+  "timezone": "America/New_York",
+  "serverSettings": {
+    "bool_false_representation": "false",
+    "bool_true_representation": "true",
+    "date_time_64_output_format_cut_trailing_zeros_align_to_groups_of_thousands": "0",
+    "date_time_output_format": "simple",
+    "format_json_object_each_row_column_for_object_name": "",
+    "low_cardinality_allow_in_native_format": "1",
+    "output_format_always_write_decimal_point_in_float_and_decimal": "0",
+    "output_format_decimal_trailing_zeros": "0",
+    "output_format_float_precision": "0",
+    "output_format_json_array_of_rows": "0",
+    "output_format_json_escape_forward_slashes": "1",
+    "output_format_json_map_as_array_of_tuples": "0",
+    "output_format_json_named_tuples_as_objects": "1",
+    "output_format_json_pretty_print": "1",
+    "output_format_json_quote_64bit_floats": "0",
+    "output_format_json_quote_64bit_integers": "0",
+    "output_format_json_quote_decimals": "0",
+    "output_format_json_quote_denormals": "0",
+    "output_format_json_skip_null_value_in_named_tuples": "0",
+    "output_format_json_validate_utf8": "0",
+    "output_format_trim_fixed_string": "0",
+    "output_format_values_escape_quote_with_quote": "0",
+    "output_format_write_statistics": "1",
+    "rows_before_aggregation": "0",
+    "session_timezone": ""
+  },
+  "columns": [
+    {
+      "name": "i8",
+      "type": "Int8"
+    },
+    {
+      "name": "i16",
+      "type": "Int16"
+    },
+    {
+      "name": "i32",
+      "type": "Int32"
+    },
+    {
+      "name": "i64",
+      "type": "Int64"
+    },
+    {
+      "name": "i128",
+      "type": "Int128"
+    },
+    {
+      "name": "i256",
+      "type": "Int256"
+    },
+    {
+      "name": "u8",
+      "type": "UInt8"
+    },
+    {
+      "name": "u16",
+      "type": "UInt16"
+    },
+    {
+      "name": "u32",
+      "type": "UInt32"
+    },
+    {
+      "name": "u64",
+      "type": "UInt64"
+    },
+    {
+      "name": "u128",
+      "type": "UInt128"
+    },
+    {
+      "name": "u256",
+      "type": "UInt256"
+    },
+    {
+      "name": "u64_unsafe",
+      "type": "UInt64"
+    }
+  ],
+  "blocks": 1,
+  "totals": false,
+  "extremes": false,
+  "profileInfo": {
+    "rows": "9",
+    "blocks": "1",
+    "bytes": "21904",
+    "appliedLimit": false,
+    "rowsBeforeLimit": "0",
+    "calculatedRowsBeforeLimit": true
+  }
+}

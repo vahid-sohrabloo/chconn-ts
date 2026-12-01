@@ -1,0 +1,11 @@
+{
+  "query": "SELECT number, if(number % 100 = 0, '\\r\\n__exception__\\r\\nabcdefghijklmnop\\r\\nCode: 1. DB::Exception: fake\\n288 abcdefghijklmnop\\r\\n__exception__\\r\\n', '') AS s, throwIf(number = 5000) FROM numbers(10000) SETTINGS max_block_size=1000 FORMAT Native",
+  "url_params": "",
+  "status": 200,
+  "headers": {
+    "content-type": "application/octet-stream",
+    "x-clickhouse-format": "Native",
+    "x-clickhouse-exception-tag": "eknrucbnkpsekofy"
+  },
+  "curl_exit": 18
+}

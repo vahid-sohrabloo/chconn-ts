@@ -1,0 +1,12 @@
+{
+  "query": "SELECT cityHash64(number) AS h, throwIf(number = 500000) FROM numbers(1000000) SETTINGS max_block_size=1000 FORMAT Native",
+  "url_params": "compress=1",
+  "status": 200,
+  "headers": {
+    "content-type": "application/octet-stream",
+    "x-clickhouse-format": "Native",
+    "x-clickhouse-exception-tag": "phnzuqnggabeojll"
+  },
+  "curl_exit": 18,
+  "trimmed": "kept whole compressed frames 0-1 and the last 4 of 501 (one Native block per frame, the last frame holds the exception trailer); original 4068313 bytes"
+}

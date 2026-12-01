@@ -1,0 +1,15 @@
+{
+	"row_1": {"uuid":"00000000-0000-0000-0000-000000000000","ipv4":"0.0.0.0","ipv6":"::","enum8":"a","enum16":"x","bool":true},
+	"row_2": {"uuid":"61f0c404-5cb3-11e7-907b-a6006ad3dba0","ipv4":"255.255.255.255","ipv6":"::1","enum8":"b'q","enum16":"y","bool":false},
+	"row_3": {"uuid":"ffffffff-ffff-ffff-ffff-ffffffffffff","ipv4":"1.2.3.4","ipv6":"::ffff:1.2.3.4","enum8":"c\"\/\\","enum16":"","bool":true},
+	"row_4": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"10.0.0.1","ipv6":"2001:db8::1","enum8":"é","enum16":"x","bool":false},
+	"row_5": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"192.168.1.1","ipv6":"2001:db8::1:0:0:1","enum8":"a","enum16":"x","bool":false},
+	"row_6": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"192.168.1.1","ipv6":"::1.2.3.4","enum8":"a","enum16":"x","bool":false},
+	"row_7": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"192.168.1.1","ipv6":"fe80::1","enum8":"a","enum16":"x","bool":false},
+	"row_8": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"192.168.1.1","ipv6":"1:0:0:2::3","enum8":"a","enum16":"x","bool":false},
+	"row_9": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"192.168.1.1","ipv6":"1:2:3:4:5:6:7:8","enum8":"a","enum16":"x","bool":false},
+	"row_10": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"192.168.1.1","ipv6":"::ffff:0.0.0.1","enum8":"a","enum16":"x","bool":false},
+	"row_11": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"192.168.1.1","ipv6":"::fffe:102:304","enum8":"a","enum16":"x","bool":false},
+	"row_12": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"192.168.1.1","ipv6":"::1:ffff:102:304","enum8":"a","enum16":"x","bool":false},
+	"row_13": {"uuid":"01234567-89ab-cdef-0123-456789abcdef","ipv4":"192.168.1.1","ipv6":"1::","enum8":"a","enum16":"x","bool":false}
+}

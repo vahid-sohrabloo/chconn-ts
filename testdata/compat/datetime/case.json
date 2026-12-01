@@ -1,0 +1,87 @@
+{
+  "name": "datetime",
+  "sql": "SELECT toDate(d) AS date, toDate32(d32) AS date32,\n      toDateTime(s) AS dt, toDateTime(s, 'Asia/Tokyo') AS dt_tokyo, toDateTime(s, 'UTC') AS dt_utc,\n      toDateTime64(t, 3) AS dt64_3, toDateTime64(t, 6, 'Asia/Kolkata') AS dt64_6_kolkata,\n      toDateTime64(t, 0, 'UTC') AS dt64_0_utc, toDateTime64(t, 9) AS dt64_9,\n      toDateTime64(t, 1, 'Australia/Lord_Howe') AS dt64_1_lh\n      FROM (SELECT\n        arrayJoin([\n          ('1970-01-01', '1900-01-01', 0, '-0.1'),\n          ('2149-06-06', '2299-12-31', 4294967295, '1700000000.123456789'),\n          ('2024-03-10', '1969-12-31', 1710054000, '-1.000000001'),\n          ('2024-11-03', '2024-02-29', 1730612400, '1730608200.5'),\n          ('2000-02-29', '1950-06-15', 951782400, '-2208988800.75')\n        ]) AS r, r.1 AS d, r.2 AS d32, r.3 AS s, toDecimal128(r.4, 9) AS t)",
+  "settings": {},
+  "serverVersion": "26.8.47",
+  "timezone": "America/New_York",
+  "serverSettings": {
+    "bool_false_representation": "false",
+    "bool_true_representation": "true",
+    "date_time_64_output_format_cut_trailing_zeros_align_to_groups_of_thousands": "0",
+    "date_time_output_format": "simple",
+    "format_json_object_each_row_column_for_object_name": "",
+    "low_cardinality_allow_in_native_format": "1",
+    "output_format_always_write_decimal_point_in_float_and_decimal": "0",
+    "output_format_decimal_trailing_zeros": "0",
+    "output_format_float_precision": "0",
+    "output_format_json_array_of_rows": "0",
+    "output_format_json_escape_forward_slashes": "1",
+    "output_format_json_map_as_array_of_tuples": "0",
+    "output_format_json_named_tuples_as_objects": "1",
+    "output_format_json_pretty_print": "1",
+    "output_format_json_quote_64bit_floats": "0",
+    "output_format_json_quote_64bit_integers": "0",
+    "output_format_json_quote_decimals": "0",
+    "output_format_json_quote_denormals": "0",
+    "output_format_json_skip_null_value_in_named_tuples": "0",
+    "output_format_json_validate_utf8": "0",
+    "output_format_trim_fixed_string": "0",
+    "output_format_values_escape_quote_with_quote": "0",
+    "output_format_write_statistics": "1",
+    "rows_before_aggregation": "0",
+    "session_timezone": ""
+  },
+  "columns": [
+    {
+      "name": "date",
+      "type": "Date"
+    },
+    {
+      "name": "date32",
+      "type": "Date32"
+    },
+    {
+      "name": "dt",
+      "type": "DateTime"
+    },
+    {
+      "name": "dt_tokyo",
+      "type": "DateTime('Asia/Tokyo')"
+    },
+    {
+      "name": "dt_utc",
+      "type": "DateTime('UTC')"
+    },
+    {
+      "name": "dt64_3",
+      "type": "DateTime64(3)"
+    },
+    {
+      "name": "dt64_6_kolkata",
+      "type": "DateTime64(6, 'Asia/Kolkata')"
+    },
+    {
+      "name": "dt64_0_utc",
+      "type": "DateTime64(0, 'UTC')"
+    },
+    {
+      "name": "dt64_9",
+      "type": "DateTime64(9)"
+    },
+    {
+      "name": "dt64_1_lh",
+      "type": "DateTime64(1, 'Australia/Lord_Howe')"
+    }
+  ],
+  "blocks": 1,
+  "totals": false,
+  "extremes": false,
+  "profileInfo": {
+    "rows": "5",
+    "blocks": "1",
+    "bytes": "2334",
+    "appliedLimit": false,
+    "rowsBeforeLimit": "0",
+    "calculatedRowsBeforeLimit": true
+  }
+}

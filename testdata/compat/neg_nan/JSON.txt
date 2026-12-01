@@ -1,0 +1,85 @@
+{
+	"meta":
+	[
+		{
+			"name": "bf",
+			"type": "BFloat16"
+		},
+		{
+			"name": "f32",
+			"type": "Float32"
+		},
+		{
+			"name": "f64",
+			"type": "Float64"
+		},
+		{
+			"name": "abf",
+			"type": "Array(BFloat16)"
+		},
+		{
+			"name": "nf64",
+			"type": "Nullable(Float64)"
+		},
+		{
+			"name": "mk",
+			"type": "Map(Float32, UInt8)"
+		},
+		{
+			"name": "mak",
+			"type": "Map(Array(Float64), UInt8)"
+		}
+	],
+
+	"data":
+	[
+		{
+			"bf": "-nan",
+			"f32": "-nan",
+			"f64": "-nan",
+			"abf": ["-nan"],
+			"nf64": "-nan",
+			"mk": {
+				"nan": 1
+			},
+			"mak": {
+				"[nan]": 1
+			}
+		},
+		{
+			"bf": "nan",
+			"f32": "nan",
+			"f64": "nan",
+			"abf": ["nan"],
+			"nf64": "nan",
+			"mk": {
+				"nan": 1
+			},
+			"mak": {
+				"[nan]": 1
+			}
+		},
+		{
+			"bf": "-nan",
+			"f32": "-nan",
+			"f64": "-nan",
+			"abf": ["-nan"],
+			"nf64": "-nan",
+			"mk": {
+				"nan": 1
+			},
+			"mak": {
+				"[nan]": 1
+			}
+		}
+	],
+
+	"rows": 3,
+
+	"statistics":
+	{
+		"elapsed": 0.003620524,
+		"rows_read": 1,
+		"bytes_read": 1
+	}
+}

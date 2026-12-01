@@ -1,0 +1,267 @@
+import { DecodeError } from "../errors.js";
+import type { ByteReader, ByteWriter } from "../internal/bytes.js";
+import type { Column } from "./column.js";
+
+const KEYS_SERIALIZATION_VERSION = 1n;
+const NEED_GLOBAL_DICTIONARY = 1 << 8;
+const HAS_ADDITIONAL_KEYS = 1 << 9;
+// chconn always sets both of these when writing; matched for byte-identical output.
+const WRITE_FLAGS = HAS_ADDITIONAL_KEYS | (1 << 10);
+const INDEX_BYTES = [1, 2, 4, 8] as const;
+
+/** Map key for deduplicating dictionary values. */
+function dedupeKey(v: unknown): string | number | bigint | boolean {
+  switch (typeof v) {
+    case "string":
+    case "number":
+    case "bigint":
+    case "boolean":
+      return v;
+  }
+  if (v instanceof Date) return v.getTime();
+  if (v instanceof Uint8Array) {
+    let s = "";
+    for (let i = 0; i < v.length; i += 8192) {
+      s += String.fromCharCode(...v.subarray(i, i + 8192));
+    }
+    return s;
+  }
+  throw new TypeError("LowCardinality cannot deduplicate this value type");
+}
+
+/** A row of a LowCardinality column: `T`, or `T | null` when nullable. */
+type LCRow<T, N extends boolean> = N extends true ? T | null : T;
+
+/**
+ * LowCardinality(T) / LowCardinality(Nullable(T)): a dictionary of distinct values
+ * plus per-row indices. When nullable, dictionary key 0 is the null placeholder.
+ * Writes the same bytes as chconn (flags, index width and key order).
+ */
+export class LowCardinalityColumn<T, N extends boolean = false> implements Column<LCRow<T, N>> {
+  readonly type: string;
+  readonly dictionary: Column<T>;
+  private readonly nullable: boolean;
+  private idx = new Uint32Array(0);
+  private len = 0;
+  private keys = new Map<unknown, number>();
+  /** False after decode: `keys` must be rebuilt from the dictionary before use. */
+  private keysValid = true;
+  /**
+   * Dictionary values already read by `at`, by key: decoding a string once per key, not per row.
+   * Only primitives, so rows never share an object. Cleared whenever the dictionary is replaced;
+   * appends keep it valid.
+   */
+  private decoded: unknown[] = [];
+
+  /** `nullable` (default false) makes this LowCardinality(Nullable(T)). */
+  constructor(dictionary: Column<T>, nullable?: N) {
+    this.dictionary = dictionary;
+    this.nullable = nullable === true;
+    this.type = this.nullable
+      ? `LowCardinality(Nullable(${dictionary.type}))`
+      : `LowCardinality(${dictionary.type})`;
+    this.resetDictionary();
+  }
+
+  get length(): number {
+    return this.len;
+  }
+
+  /** Index typed array view of exactly `length` rows (dictionary keys; 0 is null when nullable). */
+  get indices(): Uint32Array {
+    return this.idx.subarray(0, this.len);
+  }
+
+  at(i: number): LCRow<T, N> {
+    if (i < 0 || i >= this.len) {
+      throw new RangeError(`index ${i} out of range [0, ${this.len})`);
+    }
+    const k = this.idx[i] as number;
+    if (this.nullable && k === 0) return null as LCRow<T, N>;
+    let v = this.decoded[k] as T | undefined;
+    if (v === undefined) {
+      v = this.dictionary.at(k);
+      if (typeof v !== "object") this.decoded[k] = v;
+    }
+    return v;
+  }
+
+  append(value: LCRow<T, N>): void {
+    if (this.nullable && value === null) {
+      this.push(0);
+      return;
+    }
+    this.push(this.keyFor(value as T));
+  }
+
+  /** @internal Nullable: null; otherwise the dictionary type's default. */
+  appendDefault(): void {
+    if (this.nullable) {
+      this.push(0);
+      return;
+    }
+    this.ensureKeys();
+    const n = this.dictionary.length;
+    this.dictionary.appendDefault();
+    const key = dedupeKey(this.dictionary.at(n));
+    const existing = this.keys.get(key);
+    if (existing === undefined) {
+      this.keys.set(key, n);
+      this.push(n);
+    } else {
+      this.dictionary.truncate(n);
+      this.push(existing);
+    }
+  }
+
+  /** @internal Truncates the rows; the dictionary may keep now-unused keys. */
+  truncate(length: number): void {
+    if (length < 0 || length > this.len) {
+      throw new RangeError(`cannot truncate to ${length}: length is ${this.len}`);
+    }
+    this.len = length;
+  }
+
+  reset(): void {
+    this.len = 0;
+    this.resetDictionary();
+  }
+
+  /** @internal */
+  readPrefix(r: ByteReader): void {
+    const begin = r.offset;
+    try {
+      const version = r.u64();
+      if (version !== KEYS_SERIALIZATION_VERSION) {
+        throw new DecodeError(`unsupported LowCardinality keys serialization version ${version}`);
+      }
+      this.dictionary.readPrefix(r);
+    } catch (e) {
+      r.offset = begin;
+      throw e;
+    }
+  }
+
+  /** @internal */
+  writePrefix(w: ByteWriter): void {
+    w.u64(KEYS_SERIALIZATION_VERSION);
+    this.dictionary.writePrefix(w);
+  }
+
+  /** @internal Atomic: on error the reader is rewound and the column is empty. */
+  decode(r: ByteReader, rows: number): void {
+    const begin = r.offset;
+    try {
+      if (rows === 0) {
+        this.len = 0;
+        this.resetDictionary();
+        return;
+      }
+      this.decodeBlock(r, rows);
+    } catch (e) {
+      r.offset = begin;
+      this.reset();
+      throw e;
+    }
+  }
+
+  /** @internal */
+  encode(w: ByteWriter): void {
+    if (this.len === 0) return;
+    const n = this.dictionary.length;
+    // chconn: floor(log2(keys) / 8), capped at UInt32 (it cannot write wider indices).
+    const width = Math.min(2, (31 - Math.clz32(n)) >> 3);
+    w.u64(BigInt(WRITE_FLAGS | width));
+    w.u64(BigInt(n));
+    this.dictionary.encode(w);
+    w.u64(BigInt(this.len));
+    const idx = this.indices;
+    if (width === 0) for (let i = 0; i < idx.length; i++) w.u8(idx[i] as number);
+    else if (width === 1) for (let i = 0; i < idx.length; i++) w.u16(idx[i] as number);
+    else for (let i = 0; i < idx.length; i++) w.u32(idx[i] as number);
+  }
+
+  private decodeBlock(r: ByteReader, rows: number): void {
+    const flags = r.u64();
+    if (flags & BigInt(NEED_GLOBAL_DICTIONARY)) {
+      throw new DecodeError("LowCardinality global dictionaries are not supported");
+    }
+    if (!(flags & BigInt(HAS_ADDITIONAL_KEYS))) {
+      throw new DecodeError("LowCardinality block without additional keys is not supported");
+    }
+    const indexType = Number(flags & 0xffn);
+    if (indexType > 3) throw new DecodeError(`invalid LowCardinality index type ${indexType}`);
+    const keyCount = r.u64();
+    if (keyCount > 0xffffffffn)
+      throw new DecodeError(`LowCardinality key count ${keyCount} too large`);
+    this.decoded = [];
+    this.dictionary.decode(r, Number(keyCount));
+    const count = r.u64();
+    if (count !== BigInt(rows)) {
+      throw new DecodeError(`LowCardinality index count ${count} does not match ${rows} rows`);
+    }
+    const width = INDEX_BYTES[indexType] as number;
+    const src = r.bytes(rows * width);
+    const dv = new DataView(src.buffer, src.byteOffset, src.byteLength);
+    const idx = new Uint32Array(rows);
+    const limit = Number(keyCount);
+    for (let i = 0; i < rows; i++) {
+      let k: number;
+      if (width === 1) k = src[i] as number;
+      else if (width === 2) k = dv.getUint16(i * 2, true);
+      else if (width === 4) k = dv.getUint32(i * 4, true);
+      else {
+        const big = dv.getBigUint64(i * 8, true);
+        k = big > 0xffffffffn ? Number.MAX_SAFE_INTEGER : Number(big);
+      }
+      if (k >= limit) {
+        throw new DecodeError(`LowCardinality index ${k} out of range for ${limit} keys`);
+      }
+      idx[i] = k;
+    }
+    this.idx = idx;
+    this.len = rows;
+    this.keys.clear();
+    this.keysValid = false;
+  }
+
+  private resetDictionary(): void {
+    this.decoded = [];
+    this.dictionary.reset();
+    this.keys.clear();
+    this.keysValid = true;
+    // Key 0 is the null placeholder: the dictionary's default value.
+    if (this.nullable) this.dictionary.appendDefault();
+  }
+
+  private ensureKeys(): void {
+    if (this.keysValid) return;
+    this.keys.clear();
+    for (let k = this.nullable ? 1 : 0; k < this.dictionary.length; k++) {
+      const key = dedupeKey(this.dictionary.at(k));
+      if (!this.keys.has(key)) this.keys.set(key, k);
+    }
+    this.keysValid = true;
+  }
+
+  /** Dictionary key for `value`, adding it (in first-appearance order) if new. */
+  private keyFor(value: T): number {
+    this.ensureKeys();
+    const key = dedupeKey(value);
+    const existing = this.keys.get(key);
+    if (existing !== undefined) return existing;
+    const k = this.dictionary.length;
+    this.dictionary.append(value);
+    this.keys.set(key, k);
+    return k;
+  }
+
+  private push(k: number): void {
+    if (this.len === this.idx.length) {
+      const next = new Uint32Array(Math.max(this.len * 2, 16));
+      next.set(this.idx.subarray(0, this.len));
+      this.idx = next;
+    }
+    this.idx[this.len++] = k;
+  }
+}

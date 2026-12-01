@@ -1,0 +1,12 @@
+{
+  "query": "SELECT throwIf(number = 50000) FROM numbers(100000) SETTINGS max_block_size=1000 FORMAT Native",
+  "url_params": "compress=1",
+  "status": 500,
+  "headers": {
+    "content-type": "application/octet-stream",
+    "x-clickhouse-format": "Native",
+    "x-clickhouse-exception-code": "395",
+    "x-clickhouse-exception-tag": "tvkkaiwtenujbuio"
+  },
+  "curl_exit": 0
+}

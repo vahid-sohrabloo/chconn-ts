@@ -1,0 +1,12 @@
+{
+	"row_1": {"str":"","fixed":"\u0000\u0000\u0000\u0000"},
+	"row_2": {"str":"plain","fixed":"abcd"},
+	"row_3": {"str":"quote \" backslash \\ slash \/ tab \t newline \n cr \r","fixed":"\u0000\u0000\u0000\u0000"},
+	"row_4": {"str":"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000B\f\r\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F","fixed":"ÿ\u0000ş"},
+	"row_5": {"str":"Ã© Ã¼ ä¸­æ–‡ ğŸ˜€","fixed":"Ã©\u0000\u0000"},
+	"row_6": {"str":"ls\u2028ps\u2029end","fixed":"â€€\u0000"},
+	"row_7": {"str":"bad:ÿÃxâ‚ğ€€í €€¿","fixed":"Ã( ¡"},
+	"row_8": {"str":"<script>&amp;<\/script>","fixed":"\\\"\\\/"},
+	"row_9": {"str":"ï»¿bom","fixed":"ï»¿a"},
+	"row_10": {"str":"ÿï»¿x","fixed":"ï»¿ï"}
+}

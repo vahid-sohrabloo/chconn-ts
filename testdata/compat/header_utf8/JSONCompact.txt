@@ -1,0 +1,32 @@
+{
+	"meta":
+	[
+		{
+			"name": "a�b",
+			"type": "UInt8"
+		},
+		{
+			"name": "c�d",
+			"type": "UInt8"
+		},
+		{
+			"name": "enum�",
+			"type": "Enum8('a�b' = 1, 'ok' = 2)"
+		}
+	],
+
+	"data":
+	[
+		[1, 2, "a�b"],
+		[1, 2, "ok"]
+	],
+
+	"rows": 2,
+
+	"statistics":
+	{
+		"elapsed": 0.000732239,
+		"rows_read": 1,
+		"bytes_read": 1
+	}
+}

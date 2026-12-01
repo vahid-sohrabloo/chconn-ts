@@ -1,0 +1,1 @@
+{ "imports": { "chconn": "../dist/index.js", "chconn/compat": "../dist/compat.js" } }

@@ -1,0 +1,171 @@
+{
+  "name": "composite",
+  "sql": "SELECT\n      [toInt64(n), -1] AS ai64, [NULL, toString(n)] AS ans, [[1, 2], [], [n]]::Array(Array(UInt8)) AS aa,\n      []::Array(String) AS empty_a, map('k', toInt64(n), 'z', 2) AS m, CAST(map() AS Map(String, UInt8)) AS empty_m,\n      CAST(map(n, ['x', 'y']) AS Map(UInt8, Array(String))) AS m_arr,\n      CAST(map(toDate('2024-01-02'), 1) AS Map(Date, UInt8)) AS m_date,\n      CAST(map(1.5, 'f') AS Map(Float64, String)) AS m_float,\n      CAST(map(toLowCardinality('a/b'), NULL) AS Map(LowCardinality(String), Nullable(UInt8))) AS m_lc,\n      CAST(map(toUUID('61f0c404-5cb3-11e7-907b-a6006ad3dba0'), 1) AS Map(UUID, UInt8)) AS m_uuid,\n      CAST(map(toDateTime(1700000000, 'Asia/Tokyo'), 1) AS Map(DateTime('Asia/Tokyo'), UInt8)) AS m_dt,\n      CAST(map('x', 1) AS Map(Enum8('x' = 1), UInt8)) AS m_enum,\n      CAST(map(toFixedString('ab', 3), 1) AS Map(FixedString(3), UInt8)) AS m_fs,\n      CAST(map(toInt64(-5), 1, toInt64(9223372036854775807), 2) AS Map(Int64, UInt8)) AS m_i64,\n      CAST(map(toDecimal32(1.5, 3), 1) AS Map(Decimal(9, 3), UInt8)) AS m_dec,\n      CAST(map(true, 1) AS Map(Bool, UInt8)) AS m_bool,\n      CAST(map(toIPv4('1.2.3.4'), 1) AS Map(IPv4, UInt8)) AS m_ip,\n      CAST(map('k\"\\n', map(1, 2)) AS Map(String, Map(UInt8, UInt8))) AS mm,\n      (n, 'a', [1]) AS t, CAST((n, 'x', NULL) AS Tuple(a Int32, `b c` String, d Nullable(UInt64))) AS nt,\n      [(1, 'p'), (2, 'q')] AS at, [map('a', 1)] AS am,\n      CAST(([1], (2, 3)) AS Tuple(Array(UInt8), Tuple(UInt8, UInt8))) AS tt,\n      CAST(map('k', (1, 'v')) AS Map(String, Tuple(x UInt8, y String))) AS mt,\n      CAST([(1, [(2, 'z')])] AS Array(Tuple(i UInt8, inner Array(Tuple(j UInt8, s String))))) AS deep,\n      [toUInt64(n)] AS au64, [toDecimal32(1.5, 2)] AS adec, [nan, -0.] AS afloat,\n      CAST([NULL, 'x'] AS Array(LowCardinality(Nullable(String)))) AS alcn,\n      CAST((toInt64(1), toUInt128(2)) AS Tuple(Int64, UInt128)) AS t64\n      FROM (SELECT toUInt8(number) AS n FROM numbers(2))",
+  "settings": {},
+  "serverVersion": "26.8.47",
+  "timezone": "America/New_York",
+  "serverSettings": {
+    "bool_false_representation": "false",
+    "bool_true_representation": "true",
+    "date_time_64_output_format_cut_trailing_zeros_align_to_groups_of_thousands": "0",
+    "date_time_output_format": "simple",
+    "format_json_object_each_row_column_for_object_name": "",
+    "low_cardinality_allow_in_native_format": "1",
+    "output_format_always_write_decimal_point_in_float_and_decimal": "0",
+    "output_format_decimal_trailing_zeros": "0",
+    "output_format_float_precision": "0",
+    "output_format_json_array_of_rows": "0",
+    "output_format_json_escape_forward_slashes": "1",
+    "output_format_json_map_as_array_of_tuples": "0",
+    "output_format_json_named_tuples_as_objects": "1",
+    "output_format_json_pretty_print": "1",
+    "output_format_json_quote_64bit_floats": "0",
+    "output_format_json_quote_64bit_integers": "0",
+    "output_format_json_quote_decimals": "0",
+    "output_format_json_quote_denormals": "0",
+    "output_format_json_skip_null_value_in_named_tuples": "0",
+    "output_format_json_validate_utf8": "0",
+    "output_format_trim_fixed_string": "0",
+    "output_format_values_escape_quote_with_quote": "0",
+    "output_format_write_statistics": "1",
+    "rows_before_aggregation": "0",
+    "session_timezone": ""
+  },
+  "columns": [
+    {
+      "name": "ai64",
+      "type": "Array(Int64)"
+    },
+    {
+      "name": "ans",
+      "type": "Array(Nullable(String))"
+    },
+    {
+      "name": "aa",
+      "type": "Array(Array(UInt8))"
+    },
+    {
+      "name": "empty_a",
+      "type": "Array(String)"
+    },
+    {
+      "name": "m",
+      "type": "Map(String, Int64)"
+    },
+    {
+      "name": "empty_m",
+      "type": "Map(String, UInt8)"
+    },
+    {
+      "name": "m_arr",
+      "type": "Map(UInt8, Array(String))"
+    },
+    {
+      "name": "m_date",
+      "type": "Map(Date, UInt8)"
+    },
+    {
+      "name": "m_float",
+      "type": "Map(Float64, String)"
+    },
+    {
+      "name": "m_lc",
+      "type": "Map(LowCardinality(String), Nullable(UInt8))"
+    },
+    {
+      "name": "m_uuid",
+      "type": "Map(UUID, UInt8)"
+    },
+    {
+      "name": "m_dt",
+      "type": "Map(DateTime('Asia/Tokyo'), UInt8)"
+    },
+    {
+      "name": "m_enum",
+      "type": "Map(Enum8('x' = 1), UInt8)"
+    },
+    {
+      "name": "m_fs",
+      "type": "Map(FixedString(3), UInt8)"
+    },
+    {
+      "name": "m_i64",
+      "type": "Map(Int64, UInt8)"
+    },
+    {
+      "name": "m_dec",
+      "type": "Map(Decimal(9, 3), UInt8)"
+    },
+    {
+      "name": "m_bool",
+      "type": "Map(Bool, UInt8)"
+    },
+    {
+      "name": "m_ip",
+      "type": "Map(IPv4, UInt8)"
+    },
+    {
+      "name": "mm",
+      "type": "Map(String, Map(UInt8, UInt8))"
+    },
+    {
+      "name": "t",
+      "type": "Tuple(UInt8, String, Array(UInt8))"
+    },
+    {
+      "name": "nt",
+      "type": "Tuple(a Int32, `b c` String, d Nullable(UInt64))"
+    },
+    {
+      "name": "at",
+      "type": "Array(Tuple(UInt8, String))"
+    },
+    {
+      "name": "am",
+      "type": "Array(Map(String, UInt8))"
+    },
+    {
+      "name": "tt",
+      "type": "Tuple(Array(UInt8), Tuple(UInt8, UInt8))"
+    },
+    {
+      "name": "mt",
+      "type": "Map(String, Tuple(x UInt8, y String))"
+    },
+    {
+      "name": "deep",
+      "type": "Array(Tuple(i UInt8, inner Array(Tuple(j UInt8, s String))))"
+    },
+    {
+      "name": "au64",
+      "type": "Array(UInt64)"
+    },
+    {
+      "name": "adec",
+      "type": "Array(Decimal(9, 2))"
+    },
+    {
+      "name": "afloat",
+      "type": "Array(Float64)"
+    },
+    {
+      "name": "alcn",
+      "type": "Array(LowCardinality(Nullable(String)))"
+    },
+    {
+      "name": "t64",
+      "type": "Tuple(Int64, UInt128)"
+    }
+  ],
+  "blocks": 1,
+  "totals": false,
+  "extremes": false,
+  "profileInfo": {
+    "rows": "2",
+    "blocks": "1",
+    "bytes": "61274",
+    "appliedLimit": false,
+    "rowsBeforeLimit": "0",
+    "calculatedRowsBeforeLimit": true
+  }
+}

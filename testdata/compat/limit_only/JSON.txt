@@ -1,0 +1,33 @@
+{
+	"meta":
+	[
+		{
+			"name": "n",
+			"type": "UInt64"
+		}
+	],
+
+	"data":
+	[
+		{
+			"n": 0
+		},
+		{
+			"n": 7
+		},
+		{
+			"n": 14
+		}
+	],
+
+	"rows": 3,
+
+	"rows_before_limit_at_least": 15,
+
+	"statistics":
+	{
+		"elapsed": 0.001129668,
+		"rows_read": 100,
+		"bytes_read": 800
+	}
+}

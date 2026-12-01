@@ -1,0 +1,5 @@
+{
+	"row_1": {"bf":"-nan","f32":"-nan","f64":"-nan","abf":["-nan"],"nf64":"-nan","mk":{"nan":1},"mak":{"[nan]":1}},
+	"row_2": {"bf":"nan","f32":"nan","f64":"nan","abf":["nan"],"nf64":"nan","mk":{"nan":1},"mak":{"[nan]":1}},
+	"row_3": {"bf":"-nan","f32":"-nan","f64":"-nan","abf":["-nan"],"nf64":"-nan","mk":{"nan":1},"mak":{"[nan]":1}}
+}

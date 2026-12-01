@@ -1,0 +1,321 @@
+{
+	"meta":
+	[
+		{
+			"name": "point",
+			"type": "Point"
+		},
+		{
+			"name": "ring",
+			"type": "Ring"
+		},
+		{
+			"name": "ls",
+			"type": "LineString"
+		},
+		{
+			"name": "mls",
+			"type": "MultiLineString"
+		},
+		{
+			"name": "poly",
+			"type": "Polygon"
+		},
+		{
+			"name": "mpoly",
+			"type": "MultiPolygon"
+		},
+		{
+			"name": "ap",
+			"type": "Array(Point)"
+		},
+		{
+			"name": "apoly",
+			"type": "Array(Polygon)"
+		},
+		{
+			"name": "mp",
+			"type": "Map(String, Point)"
+		},
+		{
+			"name": "np",
+			"type": "Nullable(Point)"
+		},
+		{
+			"name": "mk",
+			"type": "Map(Point, UInt8)"
+		},
+		{
+			"name": "anp",
+			"type": "Array(Nullable(Point))"
+		}
+	],
+
+	"data":
+	[
+		{
+			"point": [
+				0,
+				0
+			],
+			"ring": [
+				[
+					0,
+					0
+				],
+				[
+					1,
+					0
+				],
+				[
+					1,
+					1
+				]
+			],
+			"ls": [
+				[
+					0,
+					0
+				],
+				[
+					1,
+					0
+				],
+				[
+					1,
+					1
+				]
+			],
+			"mls": [
+				[
+					[
+						0,
+						0
+					],
+					[
+						1,
+						0
+					],
+					[
+						1,
+						1
+					]
+				],
+				[]
+			],
+			"poly": [
+				[
+					[
+						0,
+						0
+					],
+					[
+						1,
+						0
+					],
+					[
+						1,
+						1
+					]
+				]
+			],
+			"mpoly": [
+				[
+					[
+						[
+							0,
+							0
+						],
+						[
+							1,
+							0
+						],
+						[
+							1,
+							1
+						]
+					]
+				],
+				[]
+			],
+			"ap": [
+				[
+					0,
+					0
+				]
+			],
+			"apoly": [
+				[
+					[
+						[
+							0,
+							0
+						],
+						[
+							1,
+							0
+						],
+						[
+							1,
+							1
+						]
+					]
+				]
+			],
+			"mp": {
+				"k": [
+					0,
+					0
+				]
+			},
+			"np": [
+				0,
+				0
+			],
+			"mk": {
+				"(0,0)": 1
+			},
+			"anp": [
+				[
+					0,
+					0
+				]
+			]
+		},
+		{
+			"point": [
+				-1.5,
+				1e300
+			],
+			"ring": [],
+			"ls": [],
+			"mls": [
+				[],
+				[]
+			],
+			"poly": [
+				[]
+			],
+			"mpoly": [
+				[
+					[]
+				],
+				[]
+			],
+			"ap": [
+				[
+					-1.5,
+					1e300
+				]
+			],
+			"apoly": [
+				[
+					[]
+				]
+			],
+			"mp": {
+				"k": [
+					-1.5,
+					1e300
+				]
+			},
+			"np": null,
+			"mk": {
+				"(-1.5,1e300)": 1
+			},
+			"anp": [
+				null
+			]
+		},
+		{
+			"point": [
+				null,
+				null
+			],
+			"ring": [
+				[
+					-0,
+					0.1
+				]
+			],
+			"ls": [
+				[
+					-0,
+					0.1
+				]
+			],
+			"mls": [
+				[
+					[
+						-0,
+						0.1
+					]
+				],
+				[]
+			],
+			"poly": [
+				[
+					[
+						-0,
+						0.1
+					]
+				]
+			],
+			"mpoly": [
+				[
+					[
+						[
+							-0,
+							0.1
+						]
+					]
+				],
+				[]
+			],
+			"ap": [
+				[
+					null,
+					null
+				]
+			],
+			"apoly": [
+				[
+					[
+						[
+							-0,
+							0.1
+						]
+					]
+				]
+			],
+			"mp": {
+				"k": [
+					null,
+					null
+				]
+			},
+			"np": [
+				null,
+				null
+			],
+			"mk": {
+				"(nan,-inf)": 1
+			},
+			"anp": [
+				[
+					null,
+					null
+				]
+			]
+		}
+	],
+
+	"rows": 3,
+
+	"statistics":
+	{
+		"elapsed": 0.009067414,
+		"rows_read": 1,
+		"bytes_read": 1
+	}
+}

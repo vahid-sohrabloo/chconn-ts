@@ -1,0 +1,60 @@
+{
+	"meta":
+	[
+		{
+			"name": "n",
+			"type": "Nullable(Nothing)"
+		},
+		{
+			"name": "a",
+			"type": "Array(Nothing)"
+		},
+		{
+			"name": "m",
+			"type": "Map(Nothing, Nothing)"
+		},
+		{
+			"name": "an",
+			"type": "Array(Nullable(Nothing))"
+		},
+		{
+			"name": "aan",
+			"type": "Array(Array(Nullable(Nothing)))"
+		},
+		{
+			"name": "am",
+			"type": "Array(Map(Nothing, Nothing))"
+		},
+		{
+			"name": "t",
+			"type": "Tuple(Nullable(Nothing), Array(Nothing))"
+		},
+		{
+			"name": "nt",
+			"type": "Tuple(x Nullable(Nothing), y Array(Nothing))"
+		},
+		{
+			"name": "mn",
+			"type": "Map(UInt8, Nullable(Nothing))"
+		},
+		{
+			"name": "k",
+			"type": "UInt64"
+		}
+	],
+
+	"data":
+	[
+		[null, [], {}, [null], [[],[null]], [{}], [null,[]], {"x":null,"y":[]}, {"1":null}, 0],
+		[null, [], {}, [null], [[],[null]], [{}], [null,[]], {"x":null,"y":[]}, {"1":null}, 1]
+	],
+
+	"rows": 2,
+
+	"statistics":
+	{
+		"elapsed": 0.002235736,
+		"rows_read": 2,
+		"bytes_read": 16
+	}
+}

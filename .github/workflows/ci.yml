@@ -1,0 +1,109 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run check:pkg
+      - run: node scripts/smoke.mjs
+      - run: node scripts/smoke.cjs
+      # Checks Native output against a real ClickHouse (clickhouse local via Docker).
+      - run: node scripts/clickhouse-native.mjs
+        env:
+          CLICKHOUSE_LOCAL: docker run --rm -i clickhouse/clickhouse-server:26.8 clickhouse
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The LTS lines and the current release on Node 24, and the current release on Node 26.
+        clickhouse: ["25.8", "26.3", "26.8"]
+        node: [24]
+        include:
+          - clickhouse: "26.8"
+            node: 26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # CHCONN_TEST_URL is unset: the globalSetup starts this ClickHouse image in Docker.
+      - run: npm run test:integration
+        env:
+          CHCONN_TEST_IMAGE: clickhouse/clickhouse-server:${{ matrix.clickhouse }}
+
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run --coverage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage
+          if-no-files-found: error
+
+  runtimes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.8
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: 1
+        ports:
+          - 9000:9000
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse client --query 'SELECT 1'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      CHCONN_TEST_URL: clickhouse://default@127.0.0.1:9000/default
+      CHCONN_TEST_HTTP_URL: http://default@127.0.0.1:8123
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: oven-sh/setup-bun@v2
+      - run: bun scripts/smoke.mjs
+      - run: bun scripts/e2e-runtime.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      # Deno does not resolve the package self-reference, so an import map points "chconn" at the build.
+      - run: deno run --allow-read --import-map=scripts/deno-import-map.json scripts/smoke.mjs
+      - run: deno run --allow-read --allow-env --allow-net --import-map=scripts/deno-import-map.json scripts/e2e-runtime.mjs

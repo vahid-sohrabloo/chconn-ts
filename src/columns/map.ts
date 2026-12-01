@@ -1,0 +1,104 @@
+import type { ByteReader, ByteWriter } from "../internal/bytes.js";
+import { Offsets } from "./array.js";
+import type { Column } from "./column.js";
+
+/** Map(K, V): offsets, then the keys column, then the values column. */
+export class MapColumn<K, V> implements Column<Map<K, V>> {
+  readonly type: string;
+  readonly keyColumn: Column<K>;
+  readonly valueColumn: Column<V>;
+  private readonly offs = new Offsets();
+
+  constructor(keys: Column<K>, values: Column<V>) {
+    this.keyColumn = keys;
+    this.valueColumn = values;
+    this.type = `Map(${keys.type}, ${values.type})`;
+  }
+
+  get length(): number {
+    return this.offs.length;
+  }
+
+  /** Cumulative end offsets: view of exactly `length` rows. */
+  get offsets(): BigUint64Array {
+    return this.offs.view;
+  }
+
+  at(i: number): Map<K, V> {
+    this.offs.checkIndex(i);
+    const end = this.offs.end(i);
+    const out = new Map<K, V>();
+    for (let j = this.offs.start(i); j < end; j++)
+      out.set(this.keyColumn.at(j), this.valueColumn.at(j));
+    return out;
+  }
+
+  append(value: Map<K, V>): void {
+    const before = this.keyColumn.length;
+    try {
+      for (const [k, v] of value) {
+        this.keyColumn.append(k);
+        this.valueColumn.append(v);
+      }
+    } catch (e) {
+      this.keyColumn.truncate(before);
+      this.valueColumn.truncate(before);
+      throw e;
+    }
+    this.offs.push(this.keyColumn.length);
+  }
+
+  /** @internal An empty map. */
+  appendDefault(): void {
+    this.offs.push(this.keyColumn.length);
+  }
+
+  /** @internal */
+  truncate(length: number): void {
+    this.offs.truncate(length);
+    const n = length === 0 ? 0 : this.offs.end(length - 1);
+    this.keyColumn.truncate(n);
+    this.valueColumn.truncate(n);
+  }
+
+  reset(): void {
+    this.offs.reset();
+    this.keyColumn.reset();
+    this.valueColumn.reset();
+  }
+
+  /** @internal */
+  readPrefix(r: ByteReader): void {
+    this.keyColumn.readPrefix(r);
+    this.valueColumn.readPrefix(r);
+  }
+
+  /** @internal */
+  writePrefix(w: ByteWriter): void {
+    this.keyColumn.writePrefix(w);
+    this.valueColumn.writePrefix(w);
+  }
+
+  /** @internal Atomic: on error the reader is rewound and the column is empty. */
+  decode(r: ByteReader, rows: number): void {
+    const begin = r.offset;
+    try {
+      this.keyColumn.reset();
+      this.valueColumn.reset();
+      const n = this.offs.decode(r, rows);
+      this.keyColumn.decode(r, n);
+      this.valueColumn.decode(r, n);
+    } catch (e) {
+      r.offset = begin;
+      this.reset();
+      throw e;
+    }
+  }
+
+  /** @internal */
+  encode(w: ByteWriter): void {
+    this.offs.encode(w);
+    this.keyColumn.encode(w);
+    this.valueColumn.encode(w);
+  }
+}

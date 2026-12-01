@@ -1,0 +1,89 @@
+{
+  "name": "chconn",
+  "version": "0.1.0",
+  "description": "Zero-dependency ClickHouse client for TypeScript over the native TCP protocol and HTTP, with a @clickhouse/client-compatible layer",
+  "keywords": [
+    "clickhouse",
+    "clickhouse-client",
+    "native-protocol",
+    "database",
+    "driver",
+    "typescript"
+  ],
+  "homepage": "https://github.com/vahid-sohrabloo/chconn-ts#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vahid-sohrabloo/chconn-ts.git"
+  },
+  "bugs": {
+    "url": "https://github.com/vahid-sohrabloo/chconn-ts/issues"
+  },
+  "author": "vahid sohrabloo <vahid4134@gmail.com>",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/types/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./compat": {
+      "import": {
+        "types": "./dist/types/compat/index.d.ts",
+        "default": "./dist/compat.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/compat/index.d.cts",
+        "default": "./dist/compat.cjs"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup && tsc -p tsconfig.build.json && node scripts/emit-cts.mjs && node scripts/check-dts.mjs && node scripts/check-consumer.mjs",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "lint": "biome check",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build",
+    "check:pkg": "attw --pack . --profile node16 && node scripts/check-pack.mjs",
+    "bench": "npm run build && node bench/run.mjs"
+  },
+  "peerDependencies": {
+    "@types/node": ">=24"
+  },
+  "peerDependenciesMeta": {
+    "@types/node": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@biomejs/biome": "^2.6.9",
+    "@clickhouse/client": "1.25.0",
+    "@types/node": "^24.19.4",
+    "@vitest/coverage-v8": "^5.1.2",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

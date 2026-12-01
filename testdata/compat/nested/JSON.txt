@@ -1,0 +1,54 @@
+{
+	"meta":
+	[
+		{
+			"name": "n",
+			"type": "Nested(x UInt8, y String)"
+		},
+		{
+			"name": "n_empty",
+			"type": "Nested(x UInt8, y String)"
+		},
+		{
+			"name": "n_deep",
+			"type": "Nested(x UInt8, inner Nested(z Int64, w String))"
+		}
+	],
+
+	"data":
+	[
+		{
+			"n": [
+				{
+					"x": 1,
+					"y": "a"
+				},
+				{
+					"x": 2,
+					"y": "b"
+				}
+			],
+			"n_empty": [],
+			"n_deep": [
+				{
+					"x": 1,
+					"inner": [
+						{
+							"z": 2,
+							"w": "c"
+						}
+					]
+				}
+			]
+		}
+	],
+
+	"rows": 1,
+
+	"statistics":
+	{
+		"elapsed": 0.001441734,
+		"rows_read": 1,
+		"bytes_read": 1
+	}
+}

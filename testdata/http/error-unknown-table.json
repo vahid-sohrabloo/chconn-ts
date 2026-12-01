@@ -1,0 +1,11 @@
+{
+  "query": "SELECT * FROM nonexistent_tbl",
+  "url_params": "",
+  "status": 404,
+  "headers": {
+    "content-type": "text/plain; charset=UTF-8",
+    "x-clickhouse-exception-code": "60",
+    "x-clickhouse-exception-tag": "zdrhrbwmxljzcmzo"
+  },
+  "curl_exit": 0
+}

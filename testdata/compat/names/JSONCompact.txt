@@ -1,0 +1,35 @@
+{
+	"meta":
+	[
+		{
+			"name": "a\/b",
+			"type": "UInt8"
+		},
+		{
+			"name": "q\"\\",
+			"type": "UInt8"
+		},
+		{
+			"name": "é\u0001\t",
+			"type": "UInt8"
+		},
+		{
+			"name": "row",
+			"type": "UInt8"
+		}
+	],
+
+	"data":
+	[
+		[1, 2, 3, 5]
+	],
+
+	"rows": 1,
+
+	"statistics":
+	{
+		"elapsed": 0.000730518,
+		"rows_read": 1,
+		"bytes_read": 1
+	}
+}

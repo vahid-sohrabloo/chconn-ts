@@ -1,0 +1,1 @@
+Code: 60. DB::Exception: Unknown table expression identifier 'nonexistent_tbl' in scope SELECT * FROM nonexistent_tbl. (UNKNOWN_TABLE) (version 26.8.47.5 (official build))

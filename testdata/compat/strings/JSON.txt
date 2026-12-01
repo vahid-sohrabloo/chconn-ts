@@ -1,0 +1,66 @@
+{
+	"meta":
+	[
+		{
+			"name": "str",
+			"type": "String"
+		},
+		{
+			"name": "fixed",
+			"type": "FixedString(4)"
+		}
+	],
+
+	"data":
+	[
+		{
+			"str": "",
+			"fixed": "\u0000\u0000\u0000\u0000"
+		},
+		{
+			"str": "plain",
+			"fixed": "abcd"
+		},
+		{
+			"str": "quote \" backslash \\ slash \/ tab \t newline \n cr \r",
+			"fixed": "\u0000\u0000\u0000\u0000"
+		},
+		{
+			"str": "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000B\f\r\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F",
+			"fixed": "�\u0000�"
+		},
+		{
+			"str": "é ü 中文 😀",
+			"fixed": "é\u0000\u0000"
+		},
+		{
+			"str": "ls\u2028ps\u2029end",
+			"fixed": " \u0000"
+		},
+		{
+			"str": "bad:�x�𐀀�",
+			"fixed": "�(�"
+		},
+		{
+			"str": "<script>&amp;<\/script>",
+			"fixed": "\\\"\\\/"
+		},
+		{
+			"str": "﻿bom",
+			"fixed": "﻿a"
+		},
+		{
+			"str": "�﻿x",
+			"fixed": "﻿�"
+		}
+	],
+
+	"rows": 10,
+
+	"statistics":
+	{
+		"elapsed": 0.00203148,
+		"rows_read": 1,
+		"bytes_read": 1
+	}
+}
