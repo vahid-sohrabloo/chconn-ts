@@ -6,6 +6,23 @@ A zero-dependency TypeScript port of the Go ClickHouse native-protocol driver [c
 
 Version 0.1.0 is the first release: TCP (native protocol) and HTTP clients with a columnar API, and a `@clickhouse/client`-compatible layer, `chconn/compat` (see [Migrating from @clickhouse/client](#migrating-from-clickhouseclient)). It is still 0.x, so a minor version may break the API. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
+## Performance
+
+How many times faster chconn is than `@clickhouse/client` (above 1x is faster):
+
+| Workload | core, TCP | compat, TCP | compat, HTTP |
+| --- | ---: | ---: | ---: |
+| select, 5M rows × 4 columns | **7.1x** | **1.4x** | 1.0x |
+| insert, 5M rows × 4 columns | **2.7x** | 0.9x | 1.1x |
+| wide select, 100k rows × 200 columns | **1.5x** | 1.0x | 1.0x |
+| wide insert, 100k rows × 200 columns | **1.2x** | 0.9x | 1.0x |
+
+- **The core API wins every workload** and uses far less memory: about 150 MiB on the 5M-row insert, against about 1.6 GiB. It reads and writes typed columns straight from the Native format. Over HTTP it is close to its TCP speed.
+- **compat is a drop-in replacement at the same speed, and reads 1.4x faster over TCP.**
+- **With ZSTD on both sides, the core stays ahead:** 4.7x on select, 2.4x on insert, 1.3x on wide select, level on wide insert.
+
+Run `npm run bench` (add `--compression=zstd` or `--compression=lz4`) to measure on your own machine; [bench/README.md](bench/README.md) describes the workloads.
+
 ## Install
 
 ```sh
@@ -262,20 +279,3 @@ Where it differs from the official client, by design:
 6. Over TCP, a `stream()` row's `text` is a getter on its prototype, which prints the line when read, not an own property: `Object.keys(row)`, spread and `JSON.stringify(row)` show only `json`, and `util.inspect` (`console.log`) shows `BlockRow { json: [Function: json] }`. Reading `text`, assigning it and `json()` behave as on the official rows, except that an assignment still replaces the text on a frozen row and `delete row.text` leaves it. A kept row keeps its whole Native block alive.
 
 Every other known difference (errors, aborts, timeouts, logging, sessions and edge cases) is listed in [Differences](docs/compat-differences.md).
-
-## Performance
-
-How many times faster chconn is than `@clickhouse/client` (above 1x is faster):
-
-| Workload | core, TCP | compat, TCP | compat, HTTP |
-| --- | ---: | ---: | ---: |
-| select, 5M rows × 4 columns | **7.1x** | **1.4x** | 1.0x |
-| insert, 5M rows × 4 columns | **2.7x** | 0.9x | 1.1x |
-| wide select, 100k rows × 200 columns | **1.5x** | 1.0x | 1.0x |
-| wide insert, 100k rows × 200 columns | **1.2x** | 0.9x | 1.0x |
-
-- **The core API wins every workload** and uses far less memory: about 150 MiB on the 5M-row insert, against about 1.6 GiB. It reads and writes typed columns straight from the Native format. Over HTTP it is close to its TCP speed.
-- **compat is a drop-in replacement at the same speed, and reads 1.4x faster over TCP.**
-- **With ZSTD on both sides, the core stays ahead:** 4.7x on select, 2.4x on insert, 1.3x on wide select, level on wide insert.
-
-Run `npm run bench` (add `--compression=zstd` or `--compression=lz4`) to measure on your own machine; [bench/README.md](bench/README.md) describes the workloads.
