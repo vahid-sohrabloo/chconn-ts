@@ -588,3 +588,127 @@ describe("Native from ClickHouse 26.8 with Variant, Dynamic and JSON", () => {
     ]);
   });
 });
+
+describe("Variant, Dynamic and JSON edge cases", () => {
+  const encoded = (c: Column<unknown>): Buffer => {
+    const w = new ByteWriter();
+    c.writePrefix(w);
+    c.encode(w);
+    return Buffer.from(w.finish());
+  };
+
+  it("nests JSON paths in path order, whatever order they were added in", () => {
+    for (const row of [
+      { "a.b": 2, a: 1 },
+      { a: 1, "a.b": 2 },
+    ]) {
+      const c = new JsonColumn();
+      c.append(row);
+      expect(c.at(0)).toEqual({ a: { b: 2n } });
+      expect(roundTrip(c).out.at(0)).toEqual({ a: { b: 2n } });
+    }
+  });
+
+  it("keeps an empty key as an empty path segment, as the server does", () => {
+    const c = new JsonColumn();
+    c.append({ "": { x: 1 }, y: { "": 2 } });
+    expect(encoded(c).includes(Buffer.from("\x02.x"))).toBe(true);
+    expect(roundTrip(c).out.at(0)).toEqual({ "": { x: 1n }, y: { "": 2n } });
+  });
+
+  it("keeps a JSON path's leading byte order mark", () => {
+    const c = new JsonColumn();
+    c.append({ "﻿a": 1, a: 2 });
+    expect(roundTrip(c).out.at(0)).toEqual({ "﻿a": 1n, a: 2n });
+  });
+
+  it("orders variants and JSON paths by UTF-8 bytes, as the server does", () => {
+    const v = createColumn("Variant(Enum8('\u{10000}' = 1), Enum8('' = 1))") as VariantColumn;
+    expect(v.variants.map((c) => c.type)).toEqual(["Enum8('' = 1)", "Enum8('\u{10000}' = 1)"]);
+    const j = new JsonColumn();
+    j.append({ "\u{10000}": 1, "": 2 });
+    const b = encoded(j);
+    expect(b.indexOf(Buffer.from(""))).toBeLessThan(b.indexOf(Buffer.from("\u{10000}")));
+  });
+
+  it("matches a variant by any alias of its type", () => {
+    const v = createColumn("Variant(Decimal32(2), String)") as VariantColumn;
+    v.append({ type: "Decimal32(2)", value: "1.5" });
+    expect(v.at(0)).toEqual({ type: "Decimal(9, 2)", value: "1.50" });
+    const d = createColumn("Dynamic") as DynamicColumn;
+    d.append({ type: "Decimal32(2)", value: "1.5" });
+    d.append({ type: "Decimal(9, 2)", value: "2.5" });
+    expect(d.variant.variants.map((c) => c.type)).toEqual(["Decimal(9, 2)", "SharedVariant"]);
+    expect(all(roundTrip(d).out)).toEqual(all(d));
+  });
+
+  it("drops the types of earlier blocks when a reset column is appended to", () => {
+    const d = createColumn("Dynamic") as DynamicColumn;
+    d.append({ type: "String", value: "a" });
+    d.reset();
+    d.append({ type: "Int64", value: 1n });
+    expect(d.variant.variants.map((c) => c.type)).toEqual(["Int64", "SharedVariant"]);
+    const j = new JsonColumn();
+    j.append({ a: 1 });
+    j.reset();
+    j.append({ b: 2 });
+    expect(encoded(j).includes(Buffer.from("\x01a"))).toBe(false);
+    expect(roundTrip(j).out.at(0)).toEqual({ b: 2n });
+  });
+
+  it("names types without the server's default settings, and SKIPs sorted", () => {
+    expect(createColumn("Dynamic(max_types=32)").type).toBe("Dynamic");
+    expect(createColumn("JSON(max_dynamic_paths=1024, max_dynamic_types=32, a UInt8)").type).toBe(
+      "JSON(a UInt8)",
+    );
+    expect(createColumn("JSON(SKIP b, SKIP a, SKIP a)").type).toBe("JSON(SKIP a, SKIP b)");
+    expect(createColumn("JSON(SKIP REGEXP 'b', SKIP REGEXP 'a', SKIP z)").type).toBe(
+      "JSON(SKIP z, SKIP REGEXP 'a', SKIP REGEXP 'b')",
+    );
+    // A binary JSON type with typed paths b, a and SKIPs y, x.
+    const t = [0x30, 0, 0x80, 0x08, 0x20, 2, ...str("b"), 0x07, ...str("a"), 0x07];
+    const bytes = [...t, 2, ...str("y"), ...str("x"), 0, 0];
+    expect(decodeSharedValue(new Uint8Array(bytes))?.type).toBe(
+      "JSON(a Int8, b Int8, SKIP x, SKIP y)",
+    );
+  });
+
+  it("infers a numeric array's type from all its elements", () => {
+    expect(inferJsonValue([-1, 2 ** 63, 0.5])).toEqual({
+      type: "Array(Float64)",
+      value: [-1, 2 ** 63, 0.5],
+    });
+    expect(inferJsonValue([-1, 0.5, 2 ** 63]).type).toBe("Array(Float64)");
+    expect(inferJsonValue([[-1], [2 ** 63], [0.5]]).type).toBe("Array(Array(Float64))");
+    expect(() => inferJsonValue([-1, 1, 2 ** 63])).toThrow(RangeError);
+    expect(() => inferJsonValue([1, -1, 2 ** 63])).toThrow(RangeError);
+  });
+
+  it("lays shared Nothing and Point values out as their Native columns", () => {
+    // Array(Nothing) of 2, Tuple(Nothing, Int8), Array(Point) [(1, 2), (3, 4)].
+    const f = (x: number) => [...new Uint8Array(new Float64Array([x]).buffer)];
+    expect(sharedValueColumn(new Uint8Array([0x1e, 0x00, 2]))?.at(0)).toEqual([null, null]);
+    expect(sharedValueColumn(new Uint8Array([0x1f, 2, 0x00, 0x07, 5]))?.at(0)).toEqual([null, 5]);
+    const points = [0x1e, 0x2c, ...str("Point"), 2, ...f(1), ...f(2), ...f(3), ...f(4)];
+    expect(sharedValueColumn(new Uint8Array(points))?.at(0)).toEqual([
+      [1, 2],
+      [3, 4],
+    ]);
+  });
+
+  it("lays out a shared Array(Dynamic) of more types than a Variant holds", () => {
+    const value: number[] = [0x1e, 0x2b, 0x20, 0xff, 0x01]; // Array(Dynamic), 255 elements
+    for (let n = 1; n <= 255; n++) {
+      value.push(
+        0x16,
+        ...(n < 128 ? [n] : [(n & 0x7f) | 0x80, n >> 7]),
+        ...new Array(n).fill(0x61),
+      );
+    }
+    const got = sharedValueColumn(new Uint8Array(value))?.at(0) as { type: string }[];
+    expect(got).toHaveLength(255);
+    expect(got.map((x) => x.type)).toEqual(
+      Array.from({ length: 255 }, (_, i) => `FixedString(${i + 1})`),
+    );
+  });
+});

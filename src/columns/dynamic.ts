@@ -52,6 +52,8 @@ export class DynamicColumn implements Column<VariantValue | null> {
    * (any type `createColumn` accepts). RangeError when the type cannot be created.
    */
   append(value: VariantValue | null): void {
+    // A block's types start over: a reset column keeps the last block's for decoding only.
+    if (this.v.length === 0) this.v.dropEmpty(this.shared);
     if (value === null) {
       this.v.append(null);
       return;
@@ -78,6 +80,7 @@ export class DynamicColumn implements Column<VariantValue | null> {
 
   /** @internal The default of Dynamic is NULL. */
   appendDefault(): void {
+    if (this.v.length === 0) this.v.dropEmpty(this.shared);
     this.v.appendDefault();
   }
 
@@ -106,7 +109,7 @@ export class DynamicColumn implements Column<VariantValue | null> {
       }
       if (version === V1) r.uvarint(); // max types
       const names: string[] = [];
-      for (let n = r.uvarint(); n > 0; n--) names.push(r.string());
+      for (let n = r.uvarint(); n > 0; n--) names.push(r.stringWithBom());
       const shared = new SharedVariantColumn();
       const v = new VariantColumn(
         [...names.map((t) => createColumn(t)), shared],

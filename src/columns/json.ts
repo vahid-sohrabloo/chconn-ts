@@ -7,7 +7,17 @@ import { NullableColumn } from "./nullable.js";
 import { decodeSharedValue, setPath } from "./shared-variant.js";
 import { StringColumn } from "./string.js";
 import { quote, quoteIdent, quoteJsonPath } from "./type-parser.js";
-import { VariantColumn, type VariantValue } from "./variant.js";
+import { byName, VariantColumn, type VariantValue } from "./variant.js";
+
+/** Path names keep a leading byte order mark: `\uFEFFa` and `a` are two paths. */
+const pathDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+/** The server's defaults, which it leaves out of a JSON type's name. */
+const DEFAULT_MAX_DYNAMIC_PATHS = 1024;
+const DEFAULT_MAX_DYNAMIC_TYPES = 32;
+
+/** Sorted, without repeats: the server's order of SKIPs in a type name. */
+const sortedUnique = (xs: readonly string[]): string[] => [...new Set(xs)].sort(byName);
 
 // JSON serialization versions: V1 also writes a max dynamic paths count, V2 does not. The string
 // (output_format_native_write_json_as_string), flattened and V3 ones are not read.
@@ -30,20 +40,23 @@ export interface JsonParams {
   skipRegexp?: string[];
 }
 
-const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   if (typeof v !== "object" || v === null) return false;
   const proto = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
 }
 
-const NUMBERS = ["Int64-", "Int64", "UInt64", "Float64"];
+/**
+ * Numbers by how they combine: a negative Int64 (`Int64-`), a non-negative one, a UInt64 past the
+ * Int64 maximum, and `IntMix`, negative and UInt64 integers together, which only a Float64 among
+ * them resolves.
+ */
+const NUMBERS = ["Int64", "Int64-", "UInt64", "IntMix", "Float64"];
 
 /**
  * The common type of two inferred types: integers and other numbers are Float64, non-negative
  * Int64 and UInt64 are UInt64, an empty array's Nothing takes the other element type. Undefined
- * when there is none. `Int64-` is an Int64 with a negative value.
+ * when there is none. Order does not matter: the whole array decides.
  */
 function common(a: string, b: string): string | undefined {
   if (a === b || b === "Nothing") return a;
@@ -52,7 +65,8 @@ function common(a: string, b: string): string | undefined {
   const nb = NUMBERS.indexOf(b);
   if (na >= 0 && nb >= 0) {
     if (a === "Float64" || b === "Float64") return "Float64";
-    if ((a === "Int64-" && b === "UInt64") || (a === "UInt64" && b === "Int64-")) return undefined;
+    const pair = new Set([a, b]);
+    if (pair.has("IntMix") || (pair.has("Int64-") && pair.has("UInt64"))) return "IntMix";
     return NUMBERS[Math.max(na, nb)];
   }
   if (a.startsWith("Array(") && b.startsWith("Array(")) {
@@ -117,7 +131,11 @@ function convert(v: unknown, type: string): unknown {
  * are a RangeError.
  */
 export function inferJsonValue(v: unknown): VariantValue {
-  const type = inferType(v).replaceAll("Int64-", "Int64").replaceAll("Nothing", "String");
+  const inferred = inferType(v);
+  if (inferred.includes("IntMix")) {
+    throw new RangeError("JSON array mixes negative integers and integers past the Int64 maximum");
+  }
+  const type = inferred.replaceAll("Int64-", "Int64").replaceAll("Nothing", "String");
   return { type, value: convert(v, type) };
 }
 
@@ -153,14 +171,15 @@ export class JsonColumn implements Column<Record<string, unknown>> {
     this.typedIndex = new Map(this.typedPaths.map((p, i) => [p, i]));
     if (this.typedIndex.size !== sorted.length)
       throw new RangeError("JSON has a duplicate typed path");
-    this.skip = params.skip ?? [];
-    this.skipRegexp = params.skipRegexp ?? [];
-    // The server's canonical order: settings, typed paths, SKIPs.
+    this.skip = sortedUnique(params.skip ?? []);
+    this.skipRegexp = sortedUnique(params.skipRegexp ?? []);
+    // The server's canonical name: non-default settings, typed paths, SKIPs, SKIP REGEXPs.
     const parts: string[] = [];
-    if (params.maxDynamicTypes !== undefined)
-      parts.push(`max_dynamic_types=${params.maxDynamicTypes}`);
-    if (params.maxDynamicPaths !== undefined)
-      parts.push(`max_dynamic_paths=${params.maxDynamicPaths}`);
+    const { maxDynamicTypes, maxDynamicPaths } = params;
+    if (maxDynamicTypes !== undefined && maxDynamicTypes !== DEFAULT_MAX_DYNAMIC_TYPES)
+      parts.push(`max_dynamic_types=${maxDynamicTypes}`);
+    if (maxDynamicPaths !== undefined && maxDynamicPaths !== DEFAULT_MAX_DYNAMIC_PATHS)
+      parts.push(`max_dynamic_paths=${maxDynamicPaths}`);
     sorted.forEach(([p, c]) => {
       parts.push(`${quoteJsonPath(p)} ${c.type}`);
     });
@@ -192,22 +211,27 @@ export class JsonColumn implements Column<Record<string, unknown>> {
     if (i < 0 || i >= this.rows) {
       throw new RangeError(`index ${i} out of range [0, ${this.rows})`);
     }
-    const out: Record<string, unknown> = {};
+    const leaves: [string, unknown][] = [];
     this.typed.forEach((c, k) => {
       const v = c instanceof VariantColumn || c instanceof DynamicColumn ? c.valueAt(i) : c.at(i);
-      if (v !== null) setPath(out, this.typedPaths[k] as string, v);
+      if (v !== null) leaves.push([this.typedPaths[k] as string, v]);
     });
     for (const [path, c] of this.dynamic) {
       const v = c.valueAt(i);
-      if (v !== null) setPath(out, path, v);
+      if (v !== null) leaves.push([path, v]);
     }
     const offsets = this.shared.offsets;
     const keys = this.shared.keyColumn as StringColumn;
     const values = this.shared.valueColumn as StringColumn;
     for (let j = i === 0 ? 0 : Number(offsets[i - 1]); j < Number(offsets[i]); j++) {
       const v = decodeSharedValue(values.bytesAt(j));
-      if (v !== null && v.value !== null) setPath(out, keys.at(j), v.value);
+      if (v !== null && v.value !== null)
+        leaves.push([pathDecoder.decode(keys.bytesAt(j)), v.value]);
     }
+    // In path order, so an ancestor (`a`) is set before its descendants (`a.b`) replace it.
+    leaves.sort((a, b) => byName(a[0], b[0]));
+    const out: Record<string, unknown> = {};
+    for (const [path, v] of leaves) setPath(out, path, v);
     return out;
   }
 
@@ -215,7 +239,9 @@ export class JsonColumn implements Column<Record<string, unknown>> {
     if (!isPlainObject(value)) throw new RangeError("JSON expects a plain object");
     const typedValues = new Map<number, unknown>();
     const dynamicValues = new Map<string, VariantValue>();
-    this.flatten(value, "", typedValues, dynamicValues);
+    this.flatten(value, undefined, typedValues, dynamicValues);
+    // A block's paths start over: a reset column keeps the last block's for decoding only.
+    if (this.rows === 0) this.dynamic.clear();
     const rows = this.rows;
     const added: string[] = [];
     try {
@@ -245,12 +271,13 @@ export class JsonColumn implements Column<Record<string, unknown>> {
 
   private flatten(
     obj: Record<string, unknown>,
-    prefix: string,
+    prefix: string | undefined,
     typedValues: Map<number, unknown>,
     dynamicValues: Map<string, VariantValue>,
   ): void {
     for (const [k, v] of Object.entries(obj)) {
-      const path = prefix ? `${prefix}.${k}` : k;
+      // An empty key is an empty path segment: {"": {x: 1}} is the path `.x`.
+      const path = prefix === undefined ? k : `${prefix}.${k}`;
       if (v === null || v === undefined) continue;
       const t = this.typedIndex.get(path);
       if (t !== undefined) {
@@ -329,7 +356,7 @@ export class JsonColumn implements Column<Record<string, unknown>> {
       }
       if (version === V1) r.uvarint(); // max dynamic paths
       const paths: string[] = [];
-      for (let n = r.uvarint(); n > 0; n--) paths.push(r.string());
+      for (let n = r.uvarint(); n > 0; n--) paths.push(r.stringWithBom());
       for (const c of this.typed) c.readPrefix(r);
       const dynamic = new Map<string, DynamicColumn>();
       for (const p of paths) {

@@ -45,6 +45,7 @@ type Make = () => Column<unknown>;
 
 /** The server's limits on Dynamic's max_types and JSON's max_dynamic_types and max_dynamic_paths. */
 const MAX_DYNAMIC_TYPES = 254;
+const DEFAULT_DYNAMIC_TYPES = 32;
 const MAX_DYNAMIC_PATHS = 10000;
 
 const simple = new Map<string, Make>([
@@ -247,8 +248,11 @@ class Factory {
         if (args.length > 1 || (args[0] && this.setting(node, args[0]) !== "max_types")) {
           this.bad(node, "expected no argument or max_types=N");
         }
-        if (args[0]) this.limit(node, args[0], MAX_DYNAMIC_TYPES);
-        return new DynamicColumn(formatType(node));
+        // The server leaves the default max_types out of the name.
+        if (args[0] && this.limit(node, args[0], MAX_DYNAMIC_TYPES) !== DEFAULT_DYNAMIC_TYPES) {
+          return new DynamicColumn(formatType(node));
+        }
+        return new DynamicColumn();
       case "JSON":
         return this.json(node, depth);
       default:

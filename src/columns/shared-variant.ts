@@ -4,7 +4,7 @@ import type { Column } from "./column.js";
 import { createColumn } from "./factory.js";
 import { StringColumn } from "./string.js";
 import { formatType, MAX_TYPE_DEPTH, type TypeArg, type TypeNode } from "./type-parser.js";
-import type { VariantValue } from "./variant.js";
+import { byName, type VariantValue } from "./variant.js";
 
 // ClickHouse's binary encoding of data types: one tag byte, then the type's parameters.
 const SIMPLE = new Map<number, string>([
@@ -78,14 +78,16 @@ function readJsonType(r: ByteReader, depth: number): TypeNode {
   // The server's defaults (1024 paths, 32 types) are left out of the name.
   if (maxTypes !== 32) args.push(setting("max_dynamic_types", maxTypes));
   if (maxPaths !== 1024) args.push(setting("max_dynamic_paths", maxPaths));
-  for (let n = r.uvarint(); n > 0; n--) {
-    const name = r.string();
-    args.push({ kind: "named", name, node: readType(r, depth + 1) });
+  // As the server names it: typed paths, SKIPs and SKIP REGEXPs each sorted, without repeats.
+  const typed: [string, TypeNode][] = [];
+  for (let n = r.uvarint(); n > 0; n--) typed.push([r.stringWithBom(), readType(r, depth + 1)]);
+  typed.sort((a, b) => byName(a[0], b[0]));
+  for (const [name, t] of typed) args.push({ kind: "named", name, node: t });
+  for (const regexp of [false, true]) {
+    const values = new Set<string>();
+    for (let n = r.uvarint(); n > 0; n--) values.add(r.stringWithBom());
+    for (const value of [...values].sort(byName)) args.push({ kind: "skip", regexp, value });
   }
-  for (let n = r.uvarint(); n > 0; n--)
-    args.push({ kind: "skip", regexp: false, value: r.string() });
-  for (let n = r.uvarint(); n > 0; n--)
-    args.push({ kind: "skip", regexp: true, value: r.string() });
   return node("JSON", args);
 }
 
@@ -281,7 +283,7 @@ function readValue(t: TypeNode, r: ByteReader): unknown {
       const typed = jsonTyped(t);
       const out: Record<string, unknown> = {};
       for (let n = r.uvarint(); n > 0; n--) {
-        const path = r.string();
+        const path = r.stringWithBom();
         const tn = typed.get(path);
         const v =
           tn === undefined
@@ -389,6 +391,19 @@ function gatherOf(t: TypeNode): Gather {
   const geo = GEO_ARRAYS[name];
   if (geo !== undefined) return gatherOf(node("Array", [typeArg(node(geo))]));
   switch (name) {
+    case "Nothing": {
+      // No bytes in binary; one placeholder byte per row in Native.
+      let rows = 0;
+      return {
+        add: () => rows++,
+        addDefault: () => rows++,
+        prefix() {},
+        data: (w) => w.bytes(new Uint8Array(rows).fill(0x30)),
+      };
+    }
+    case "Point":
+      // A Tuple in Native: all x, then all y.
+      return gatherOf(node("Tuple", [typeArg(node("Float64")), typeArg(node("Float64"))]));
     case "Nullable": {
       const inner = gatherOf(argNode(args[0]));
       const nulls: number[] = [];
@@ -558,15 +573,23 @@ function variant(types: TypeNode[]): Gather {
   };
 }
 
-const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
 /** Dynamic: a variant per type its values have, in the V1 serialization; no shared variant rows. */
+/** Most types a Dynamic gives a variant of their own; the rest go to its shared variant. */
+const MAX_DYNAMIC_VARIANTS = 254;
+const SHARED = "SharedVariant";
+
+/**
+ * Dynamic: a variant per type its values have, in the V1 serialization; past
+ * MAX_DYNAMIC_VARIANTS types, values keep their binary form in the shared variant.
+ */
 function dynamic(): Gather {
   const byType = new Map<string, Gather>();
+  const shared: Uint8Array[] = [];
   const rows: (string | null)[] = [];
-  const sorted = (): string[] => [...byType.keys(), "SharedVariant"].sort(byName);
+  const sorted = (): string[] => [...byType.keys(), SHARED].sort(byName);
   return {
     add(r) {
+      const start = r.offset;
       const t = readType(r, 1);
       if (t.name === "Nothing") {
         rows.push(null);
@@ -574,6 +597,12 @@ function dynamic(): Gather {
       }
       const type = formatType(t);
       let g = byType.get(type);
+      if (g === undefined && byType.size >= MAX_DYNAMIC_VARIANTS) {
+        readValue(t, r);
+        shared.push(r.buffer.slice(start, r.offset));
+        rows.push(SHARED);
+        return;
+      }
       if (g === undefined) {
         g = gatherOf(t);
         byType.set(type, g);
@@ -583,7 +612,7 @@ function dynamic(): Gather {
     },
     addDefault: () => rows.push(null),
     prefix(w) {
-      const types = sorted().filter((t) => t !== "SharedVariant");
+      const types = sorted().filter((t) => t !== SHARED);
       u64(w, 1);
       w.uvarint(types.length);
       w.uvarint(types.length);
@@ -593,8 +622,16 @@ function dynamic(): Gather {
     },
     data(w) {
       const order = sorted();
-      w.bytes(Uint8Array.from(rows.map((t) => (t === null ? 255 : order.indexOf(t)))));
-      for (const t of order) byType.get(t)?.data(w);
+      const index = new Map(order.map((t, i) => [t, i]));
+      w.bytes(Uint8Array.from(rows.map((t) => (t === null ? 255 : (index.get(t) as number)))));
+      for (const t of order) {
+        if (t !== SHARED) byType.get(t)?.data(w);
+        else
+          for (const b of shared) {
+            w.uvarint(b.length);
+            w.bytes(b);
+          }
+      }
     },
   };
 }
@@ -616,7 +653,7 @@ function json(t: TypeNode): Gather {
     add(r) {
       const seen = new Set<string>();
       for (let n = r.uvarint(); n > 0; n--) {
-        const path = r.string();
+        const path = r.stringWithBom();
         seen.add(path);
         let g = typed.get(path) ?? dynamicPaths.get(path);
         if (g === undefined) {

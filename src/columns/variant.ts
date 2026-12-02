@@ -1,7 +1,8 @@
 import { DecodeError } from "../errors.js";
 import type { ByteReader, ByteWriter } from "../internal/bytes.js";
 import type { Column } from "./column.js";
-import { formatType, parseType, type TypeNode } from "./type-parser.js";
+import { createColumn } from "./factory.js";
+import { parseType, type TypeNode } from "./type-parser.js";
 
 /** A Variant or Dynamic row: the type of the value's variant, and the value as that column reads it. */
 export interface VariantValue {
@@ -13,16 +14,38 @@ const NULL_DISCRIMINATOR = 255;
 /** Discriminators serialization mode; the server writes the basic mode (0) in Native. */
 const BASIC_MODE = 0n;
 
-/** Byte-wise order, as ClickHouse sorts variant type names. */
-const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-/** A type string as `formatType` writes it, or undefined when it does not parse. */
-export function canonicalType(type: string): string | undefined {
-  try {
-    return formatType(parseType(type));
-  } catch {
-    return undefined;
+/**
+ * UTF-8 byte order (code point order), as ClickHouse sorts variant type names and JSON paths.
+ * JavaScript's `<` compares UTF-16 code units, which differs from 0xE000 up.
+ */
+export function byName(a: string, b: string): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const x = a.codePointAt(i) as number;
+    const y = b.codePointAt(i) as number;
+    if (x !== y) return x - y;
+    if (x > 0xffff) i++;
   }
+  return a.length - b.length;
+}
+
+/** Type names by spelling: what createColumn names each, or null where it has no column. */
+const canonical = new Map<string, string | null>();
+
+/** The name of the column `createColumn(type)` makes, or undefined when it makes none. */
+export function canonicalType(type: string): string | undefined {
+  let name = canonical.get(type);
+  if (name === undefined) {
+    try {
+      // The column's own name resolves aliases too: Decimal32(2) is Decimal(9, 2).
+      name = createColumn(type).type;
+    } catch {
+      name = null;
+    }
+    if (canonical.size >= 1024) canonical.clear();
+    canonical.set(type, name);
+  }
+  return name ?? undefined;
 }
 
 /** Why the server does not allow `type` inside a Variant (or Dynamic), or undefined. */
