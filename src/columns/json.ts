@@ -161,7 +161,7 @@ export class JsonColumn implements Column<Record<string, unknown>> {
   /** `skipRegexp` compiled, on the first append that needs it. */
   private skipRe: RegExp[] | undefined;
   private dynamic = new Map<string, DynamicColumn>();
-  /** The bytes of the dynamic paths read by readPrefix, which may not be valid UTF-8. */
+  /** The bytes of the dynamic paths as the server sent them, which may not be valid UTF-8. */
   private pathBytes = new Map<string, Uint8Array>();
   private shared = new MapColumn(new StringColumn(), new StringColumn());
   private rows = 0;
