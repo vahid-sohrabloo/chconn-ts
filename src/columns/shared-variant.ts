@@ -208,8 +208,7 @@ export function setPath(obj: Record<string, unknown>, path: string, value: unkno
 }
 
 /** A Variant or Dynamic value without its type: JSON objects hold bare values. */
-const bare = (v: unknown): unknown =>
-  v !== null && typeof v === "object" && "type" in v && "value" in v ? v.value : v;
+const bare = (v: unknown): unknown => (v === null ? null : (v as VariantValue).value);
 
 const argNode = (a: TypeArg | undefined): TypeNode => {
   if (a?.kind === "type" || a?.kind === "named") return a.node;
@@ -265,7 +264,12 @@ function readValue(t: TypeNode, r: ByteReader): unknown {
       for (let n = r.uvarint(); n > 0; n--) {
         const path = r.string();
         const tn = typed.get(path);
-        const v = tn === undefined ? readShared(r)?.value : bare(readValue(tn, r));
+        const v =
+          tn === undefined
+            ? readShared(r)?.value
+            : tn.name === "Variant" || tn.name === "Dynamic"
+              ? bare(readValue(tn, r))
+              : readValue(tn, r);
         if (v !== null && v !== undefined) setPath(out, path, v);
       }
       return out;

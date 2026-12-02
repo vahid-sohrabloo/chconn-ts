@@ -325,6 +325,13 @@ describe("DynamicColumn", () => {
     );
   });
 
+  it("keeps a typed JSON path's object with type and value keys as it is", () => {
+    // JSON(t Tuple(type String, value UInt8)) holding {"t":{"type":"x","value":2}}.
+    const json = [0x30, 0, 0x80, 0x08, 0x20, 1, ...str("t"), 0x20, 2, ...str("type"), 0x15];
+    const bytes = [...json, ...str("value"), 0x01, 0, 0, 1, ...str("t"), ...str("x"), 2];
+    expect(decodeSharedValue(new Uint8Array(bytes))?.value).toEqual({ t: { type: "x", value: 2 } });
+  });
+
   it("keeps a bounded cache of the columns it reads shared values with", () => {
     for (let n = 1; n <= 100; n++) {
       // FixedString(n): a new type each time.
