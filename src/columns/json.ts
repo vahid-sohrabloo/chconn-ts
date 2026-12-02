@@ -4,7 +4,7 @@ import type { Column } from "./column.js";
 import { DynamicColumn } from "./dynamic.js";
 import { MapColumn } from "./map.js";
 import { NullableColumn } from "./nullable.js";
-import { decodeSharedValue, JsonPaths, setPath } from "./shared-variant.js";
+import { decodeSharedValue, setPath } from "./shared-variant.js";
 import { StringColumn } from "./string.js";
 import { quote, quoteIdent, quoteJsonPath } from "./type-parser.js";
 import { VariantColumn, type VariantValue } from "./variant.js";
@@ -212,17 +212,10 @@ export class JsonColumn implements Column<Record<string, unknown>> {
   }
 
   append(value: Record<string, unknown>): void {
+    if (!isPlainObject(value)) throw new RangeError("JSON expects a plain object");
     const typedValues = new Map<number, unknown>();
-    let dynamicValues = new Map<string, VariantValue>();
-    if (value instanceof JsonPaths) {
-      for (const [path, v] of value.typed) {
-        const k = this.typedIndex.get(path);
-        if (k === undefined) throw new RangeError(`${this.type} has no typed path ${path}`);
-        typedValues.set(k, v);
-      }
-      dynamicValues = value.dynamic;
-    } else if (!isPlainObject(value)) throw new RangeError("JSON expects a plain object");
-    else this.flatten(value, "", typedValues, dynamicValues);
+    const dynamicValues = new Map<string, VariantValue>();
+    this.flatten(value, "", typedValues, dynamicValues);
     const rows = this.rows;
     const added: string[] = [];
     try {

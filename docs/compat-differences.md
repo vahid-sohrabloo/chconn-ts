@@ -121,9 +121,6 @@ Every intentional difference between `chconn/compat` and the official client.
     over HTTP the official output passes through. Every other type, including `Nothing` (the type of `NULL`,
     `[]` and `map()`), `Interval*`, `BFloat16`, `Time`, `Time64`, `SimpleAggregateFunction`, the geo types, the
     empty `Tuple()`, `Variant`, `Dynamic` and `JSON`, is decoded and rendered as the server prints it.
-  - A `Dynamic` value in the shared variant (types beyond `max_types`) or a `JSON` path in shared data (paths
-    beyond `max_dynamic_paths`) that chconn cannot print exactly throws the renderer's `RangeError`: a
-    `DateTime64` finer than milliseconds, or a string that is not valid UTF-8, held there.
   - Pretty `JSON` is printed in the layout of 26.3 and 26.8. 25.8 spreads every array over lines and writes a
     `JSON` column's keys as `"key" : value`; the tokens are the same.
   - A single result block over 256 MiB rejects with chconn's `MaxPendingBytesError` (a `DecodeError`, from the

@@ -1,5 +1,5 @@
 import { DecodeError, NeedMoreData, UnsupportedTypeError } from "../errors.js";
-import { ByteReader, type ByteWriter } from "../internal/bytes.js";
+import { ByteReader, ByteWriter } from "../internal/bytes.js";
 import type { Column } from "./column.js";
 import { createColumn } from "./factory.js";
 import { StringColumn } from "./string.js";
@@ -215,43 +215,31 @@ const argNode = (a: TypeArg | undefined): TypeNode => {
   throw new DecodeError("invalid binary type");
 };
 
-/** @internal A JSON value read exactly: typed path values, and the other paths with their types. */
-export class JsonPaths {
-  constructor(
-    readonly typed: Map<string, unknown>,
-    readonly dynamic: Map<string, VariantValue>,
-  ) {}
-}
-
-/**
- * Reads one value of type `t` in ClickHouse's binary (RowBinary) encoding. `exact`: as its column
- * appends it back unchanged (JSON as JsonPaths); RangeError where it cannot (a DateTime64 finer than
- * milliseconds, a string that is not valid UTF-8).
- */
-function readValue(t: TypeNode, r: ByteReader, exact: boolean): unknown {
+/** Reads one value of type `t` in ClickHouse's binary (RowBinary) encoding. */
+function readValue(t: TypeNode, r: ByteReader): unknown {
   const { name, args } = t;
   const geo = GEO_ARRAYS[name];
-  if (geo !== undefined) return readArray(node(geo), r, exact);
+  if (geo !== undefined) return readArray(node(geo), r);
   switch (name) {
     case "Nothing":
       return null;
     case "Nullable":
-      return r.u8() !== 0 ? null : readValue(argNode(args[0]), r, exact);
+      return r.u8() !== 0 ? null : readValue(argNode(args[0]), r);
     case "LowCardinality":
-      return readValue(argNode(args[0]), r, exact);
+      return readValue(argNode(args[0]), r);
     case "Array":
-      return readArray(argNode(args[0]), r, exact);
+      return readArray(argNode(args[0]), r);
     case "Nested":
-      return readArray(node("Tuple", args), r, exact);
+      return readArray(node("Tuple", args), r);
     case "Point":
-      return [readValue(node("Float64"), r, exact), readValue(node("Float64"), r, exact)];
+      return [readValue(node("Float64"), r), readValue(node("Float64"), r)];
     case "Tuple": {
       if (args.length === 0 || args[0]?.kind !== "named")
-        return args.map((a) => readValue(argNode(a), r, exact));
+        return args.map((a) => readValue(argNode(a), r));
       const out: Record<string, unknown> = {};
       for (const a of args) {
         Object.defineProperty(out, (a as { name: string }).name, {
-          value: readValue(argNode(a), r, exact),
+          value: readValue(argNode(a), r),
           enumerable: true,
           writable: true,
           configurable: true,
@@ -262,39 +250,25 @@ function readValue(t: TypeNode, r: ByteReader, exact: boolean): unknown {
     case "Map": {
       const out = new Map<unknown, unknown>();
       for (let i = r.uvarint(); i > 0; i--) {
-        const k = readValue(argNode(args[0]), r, exact);
-        out.set(k, readValue(argNode(args[1]), r, exact));
+        const k = readValue(argNode(args[0]), r);
+        out.set(k, readValue(argNode(args[1]), r));
       }
       return out;
     }
     case "Dynamic":
-      return readShared(r, exact);
+      return readShared(r);
     case "JSON": {
-      const typed = new Map<string, TypeNode>();
-      for (const a of args) if (a.kind === "named") typed.set(a.name, a.node);
-      if (exact) {
-        const paths = new JsonPaths(new Map(), new Map());
-        for (let n = r.uvarint(); n > 0; n--) {
-          const path = r.string();
-          const tn = typed.get(path);
-          if (tn !== undefined) paths.typed.set(path, readValue(tn, r, true));
-          else {
-            const v = readShared(r, true);
-            if (v !== null) paths.dynamic.set(path, v);
-          }
-        }
-        return paths;
-      }
+      const typed = jsonTyped(t);
       const out: Record<string, unknown> = {};
       for (let n = r.uvarint(); n > 0; n--) {
         const path = r.string();
         const tn = typed.get(path);
         const v =
           tn === undefined
-            ? readShared(r, false)?.value
+            ? readShared(r)?.value
             : tn.name === "Variant" || tn.name === "Dynamic"
-              ? bare(readValue(tn, r, false))
-              : readValue(tn, r, false);
+              ? bare(readValue(tn, r))
+              : readValue(tn, r);
         if (v !== null && v !== undefined) setPath(out, path, v);
       }
       return out;
@@ -303,37 +277,351 @@ function readValue(t: TypeNode, r: ByteReader, exact: boolean): unknown {
       const d = r.u8();
       if (d === 255) return null;
       const v = argNode(args[d]);
-      return { type: formatType(v), value: readValue(v, r, exact) } satisfies VariantValue;
+      return { type: formatType(v), value: readValue(v, r) } satisfies VariantValue;
     }
   }
-  // Every other supported type is a single value laid out as one row of its Native column.
+  const col = scratchOf(t);
+  col.decode(r, 1);
+  let value = col.at(0);
+  if (value instanceof Uint8Array) value = value.slice();
+  col.reset();
+  return value;
+}
+
+/** A JSON type's typed paths. */
+function jsonTyped(t: TypeNode): Map<string, TypeNode> {
+  const typed = new Map<string, TypeNode>();
+  for (const a of t.args) if (a.kind === "named") typed.set(a.name, a.node);
+  return typed;
+}
+
+/** The scratch column of a type whose one binary value is laid out as one row of its Native column. */
+function scratchOf(t: TypeNode): Column<unknown> {
   const type = formatType(t);
-  if (exact && name === "DateTime64") {
-    const p = args[0];
-    if (p?.kind === "number" && p.value > 3) {
-      throw new RangeError(`a shared ${type} value is not read to its full precision`);
-    }
-  }
   let col = scratch.get(type);
   if (col === undefined) {
     if (scratch.size >= SCRATCH_MAX) scratch.clear();
     col = createColumn(type);
     scratch.set(type, col);
   }
-  col.decode(r, 1);
-  let value = col.at(0);
-  if (value instanceof Uint8Array) value = value.slice();
-  col.reset();
-  if (exact && typeof value === "string" && value.includes("\uFFFD")) {
-    throw new RangeError(`a shared ${type} value may not be valid UTF-8`);
-  }
-  return value;
+  return col;
 }
 
-function readArray(inner: TypeNode, r: ByteReader, exact: boolean): unknown[] {
+function readArray(inner: TypeNode, r: ByteReader): unknown[] {
   const out: unknown[] = [];
-  for (let i = r.uvarint(); i > 0; i--) out.push(readValue(inner, r, exact));
+  for (let i = r.uvarint(); i > 0; i--) out.push(readValue(inner, r));
   return out;
+}
+
+/**
+ * Binary values of one type, gathered into the Native layout of a column of that type: the
+ * shared values a renderer prints are rebuilt this way, byte for byte, not through JS values.
+ */
+interface Gather {
+  /** Reads one binary value. */
+  add(r: ByteReader): void;
+  /** Adds the type's default (what a NULL row of a Nullable holds). */
+  addDefault(): void;
+  prefix(w: ByteWriter): void;
+  data(w: ByteWriter): void;
+}
+
+const u64 = (w: ByteWriter, n: number): void => w.u64(BigInt(n));
+
+/** A type whose binary value is one Native row: the value's own bytes. */
+function scalar(t: TypeNode): Gather {
+  const rows: Uint8Array[] = [];
+  const col = scratchOf(t);
+  return {
+    add(r) {
+      const start = r.offset;
+      col.decode(r, 1);
+      col.reset();
+      rows.push(r.buffer.slice(start, r.offset));
+    },
+    addDefault() {
+      col.appendDefault();
+      const w = new ByteWriter();
+      col.encode(w);
+      col.reset();
+      rows.push(w.finish().slice());
+    },
+    prefix() {},
+    data(w) {
+      for (const b of rows) w.bytes(b);
+    },
+  };
+}
+
+/** Cumulative UInt64 offsets of Array and Map rows. */
+function offsetsOf(): { ends: number[]; data(w: ByteWriter): void } {
+  const ends: number[] = [];
+  return {
+    ends,
+    data(w) {
+      for (const e of ends) u64(w, e);
+    },
+  };
+}
+
+function gatherOf(t: TypeNode): Gather {
+  const { name, args } = t;
+  const geo = GEO_ARRAYS[name];
+  if (geo !== undefined) return gatherOf(node("Array", [typeArg(node(geo))]));
+  switch (name) {
+    case "Nullable": {
+      const inner = gatherOf(argNode(args[0]));
+      const nulls: number[] = [];
+      return {
+        add(r) {
+          const isNull = r.u8() !== 0;
+          nulls.push(isNull ? 1 : 0);
+          if (isNull) inner.addDefault();
+          else inner.add(r);
+        },
+        addDefault() {
+          nulls.push(1);
+          inner.addDefault();
+        },
+        prefix: (w) => inner.prefix(w),
+        data(w) {
+          w.bytes(Uint8Array.from(nulls));
+          inner.data(w);
+        },
+      };
+    }
+    case "Array":
+    case "Nested": {
+      const inner = gatherOf(name === "Array" ? argNode(args[0]) : node("Tuple", args));
+      const offs = offsetsOf();
+      let n = 0;
+      return {
+        add(r) {
+          for (let i = r.uvarint(); i > 0; i--, n++) inner.add(r);
+          offs.ends.push(n);
+        },
+        addDefault: () => offs.ends.push(n),
+        prefix: (w) => inner.prefix(w),
+        data(w) {
+          offs.data(w);
+          inner.data(w);
+        },
+      };
+    }
+    case "Map": {
+      const keys = gatherOf(argNode(args[0]));
+      const values = gatherOf(argNode(args[1]));
+      const offs = offsetsOf();
+      let n = 0;
+      return {
+        add(r) {
+          for (let i = r.uvarint(); i > 0; i--, n++) {
+            keys.add(r);
+            values.add(r);
+          }
+          offs.ends.push(n);
+        },
+        addDefault: () => offs.ends.push(n),
+        prefix(w) {
+          keys.prefix(w);
+          values.prefix(w);
+        },
+        data(w) {
+          offs.data(w);
+          keys.data(w);
+          values.data(w);
+        },
+      };
+    }
+    case "Tuple": {
+      if (args.length === 0) {
+        // No bytes in binary; one byte per row in Native, which the server writes as '0'.
+        let rows = 0;
+        return {
+          add: () => rows++,
+          addDefault: () => rows++,
+          prefix() {},
+          data: (w) => w.bytes(new Uint8Array(rows).fill(0x30)),
+        };
+      }
+      const elements = args.map((a) => gatherOf(argNode(a)));
+      return {
+        add(r) {
+          for (const e of elements) e.add(r);
+        },
+        addDefault() {
+          for (const e of elements) e.addDefault();
+        },
+        prefix(w) {
+          for (const e of elements) e.prefix(w);
+        },
+        data(w) {
+          for (const e of elements) e.data(w);
+        },
+      };
+    }
+    case "LowCardinality":
+      return lowCardinality(argNode(args[0]));
+    case "Variant":
+      return variant(args.map(argNode));
+    case "Dynamic":
+      return dynamic();
+    case "JSON":
+      return json(t);
+  }
+  return scalar(t);
+}
+
+/** Every row its own dictionary key (index type UInt32); key 0 is NULL when nullable. */
+function lowCardinality(t: TypeNode): Gather {
+  const nullable = t.name === "Nullable";
+  const dict = scalar(nullable ? argNode(t.args[0]) : t);
+  const index: number[] = [];
+  let keys = 0;
+  if (nullable) {
+    dict.addDefault();
+    keys++;
+  }
+  return {
+    add(r) {
+      if (nullable && r.u8() !== 0) {
+        index.push(0);
+        return;
+      }
+      dict.add(r);
+      index.push(keys++);
+    },
+    addDefault() {
+      if (nullable) {
+        index.push(0);
+        return;
+      }
+      dict.addDefault();
+      index.push(keys++);
+    },
+    prefix: (w) => u64(w, 1),
+    data(w) {
+      if (index.length === 0) return;
+      u64(w, (1 << 9) | 2); // has additional keys, UInt32 indices
+      u64(w, keys);
+      dict.data(w);
+      u64(w, index.length);
+      for (const k of index) w.u32(k);
+    },
+  };
+}
+
+function variant(types: TypeNode[]): Gather {
+  const variants = types.map(gatherOf);
+  const disc: number[] = [];
+  return {
+    add(r) {
+      const d = r.u8();
+      disc.push(d);
+      if (d !== 255) {
+        const g = variants[d];
+        if (g === undefined) throw new DecodeError(`Variant discriminator ${d} out of range`);
+        g.add(r);
+      }
+    },
+    addDefault: () => disc.push(255),
+    prefix(w) {
+      u64(w, 0);
+      for (const g of variants) g.prefix(w);
+    },
+    data(w) {
+      w.bytes(Uint8Array.from(disc));
+      for (const g of variants) g.data(w);
+    },
+  };
+}
+
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Dynamic: a variant per type its values have, in the V1 serialization; no shared variant rows. */
+function dynamic(): Gather {
+  const byType = new Map<string, Gather>();
+  const rows: (string | null)[] = [];
+  const sorted = (): string[] => [...byType.keys(), "SharedVariant"].sort(byName);
+  return {
+    add(r) {
+      const t = readType(r, 1);
+      if (t.name === "Nothing") {
+        rows.push(null);
+        return;
+      }
+      const type = formatType(t);
+      let g = byType.get(type);
+      if (g === undefined) {
+        g = gatherOf(t);
+        byType.set(type, g);
+      }
+      g.add(r);
+      rows.push(type);
+    },
+    addDefault: () => rows.push(null),
+    prefix(w) {
+      const types = sorted().filter((t) => t !== "SharedVariant");
+      u64(w, 1);
+      w.uvarint(types.length);
+      w.uvarint(types.length);
+      for (const t of types) w.string(t);
+      u64(w, 0);
+      for (const t of types) byType.get(t)?.prefix(w);
+    },
+    data(w) {
+      const order = sorted();
+      w.bytes(Uint8Array.from(rows.map((t) => (t === null ? 255 : order.indexOf(t)))));
+      for (const t of order) byType.get(t)?.data(w);
+    },
+  };
+}
+
+/** JSON in the V1 serialization: typed paths, a Dynamic per other path, empty shared data. */
+function json(t: TypeNode): Gather {
+  const typedNodes = jsonTyped(t);
+  const typed = new Map([...typedNodes].map(([p, n]) => [p, gatherOf(n)]));
+  const dynamicPaths = new Map<string, Gather>();
+  let rows = 0;
+  const end = (seen: Set<string>): void => {
+    for (const [p, g] of typed) if (!seen.has(p)) g.addDefault();
+    for (const [p, g] of dynamicPaths) if (!seen.has(p)) g.addDefault();
+    rows++;
+  };
+  const sortedTyped = () => [...typed.keys()].sort(byName);
+  const sortedDynamic = () => [...dynamicPaths.keys()].sort(byName);
+  return {
+    add(r) {
+      const seen = new Set<string>();
+      for (let n = r.uvarint(); n > 0; n--) {
+        const path = r.string();
+        seen.add(path);
+        let g = typed.get(path) ?? dynamicPaths.get(path);
+        if (g === undefined) {
+          g = dynamic();
+          for (let i = 0; i < rows; i++) g.addDefault();
+          dynamicPaths.set(path, g);
+        }
+        g.add(r);
+      }
+      end(seen);
+    },
+    addDefault: () => end(new Set()),
+    prefix(w) {
+      const paths = sortedDynamic();
+      u64(w, 0);
+      w.uvarint(paths.length);
+      w.uvarint(paths.length);
+      for (const p of paths) w.string(p);
+      for (const p of sortedTyped()) typed.get(p)?.prefix(w);
+      for (const p of paths) dynamicPaths.get(p)?.prefix(w);
+    },
+    data(w) {
+      for (const p of sortedTyped()) typed.get(p)?.data(w);
+      for (const p of sortedDynamic()) dynamicPaths.get(p)?.data(w);
+      for (let i = 0; i < rows; i++) u64(w, 0); // no shared data
+    },
+  };
 }
 
 /**
@@ -343,12 +631,12 @@ function readArray(inner: TypeNode, r: ByteReader, exact: boolean): unknown[] {
  */
 export function decodeSharedValue(b: Uint8Array): VariantValue | null {
   if (b.length === 0) return null;
-  return truncated(() => readShared(new ByteReader(b), false));
+  return truncated(() => readShared(new ByteReader(b)));
 }
 
 /**
  * @internal A shared value (see decodeSharedValue) as a one-row column of its type, or null for
- * NULL. RangeError where that column would not hold exactly the value the server holds.
+ * NULL: its binary value laid out as Native and decoded, so the column holds exactly its bytes.
  */
 export function sharedValueColumn(b: Uint8Array): Column<unknown> | null {
   if (b.length === 0) return null;
@@ -356,8 +644,15 @@ export function sharedValueColumn(b: Uint8Array): Column<unknown> | null {
     const r = new ByteReader(b);
     const t = readType(r, 1);
     if (t.name === "Nothing") return null;
+    const g = gatherOf(t);
+    g.add(r);
+    const w = new ByteWriter();
+    g.prefix(w);
+    g.data(w);
     const col = createColumn(formatType(t));
-    col.append(readValue(t, r, true));
+    const native = new ByteReader(w.finish().slice());
+    col.readPrefix(native);
+    col.decode(native, 1);
     return col;
   });
 }
@@ -372,10 +667,10 @@ function truncated<T>(read: () => T): T {
 }
 
 /** A binary-encoded type, then a value of it; null for Nothing (NULL). */
-function readShared(r: ByteReader, exact: boolean): VariantValue | null {
+function readShared(r: ByteReader): VariantValue | null {
   const t = readType(r, 1);
   if (t.name === "Nothing") return null;
-  return { type: formatType(t), value: readValue(t, r, exact) };
+  return { type: formatType(t), value: readValue(t, r) };
 }
 
 /**

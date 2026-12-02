@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { Column } from "../../src/columns/column.js";
 import {
   createJsonDocument,
   createJsonRenderer,
@@ -100,6 +101,7 @@ describe("JSON text rendering of Native blocks equals ClickHouse 26.8", () => {
       "integers",
       "intervals",
       "json",
+      "json_escaped_dots",
       "limit_only",
       "map_keys",
       "misc",
@@ -117,6 +119,7 @@ describe("JSON text rendering of Native blocks equals ClickHouse 26.8", () => {
       "totals_extremes",
       "variant",
       "vdj_quoted",
+      "vdj_shared_exact",
     ]);
   });
 
@@ -232,6 +235,7 @@ describe("values built from Native blocks equal JSON.parse of the rendered text"
 });
 
 const DEFAULTS: JsonOutputDefaults = {
+  escapeDotsInKeys: false,
   quote64bit: false,
   quoteDecimals: false,
   quote64bitFloats: false,
@@ -440,14 +444,45 @@ describe("Variant, Dynamic and JSON", () => {
     expect(() => compile(v, DEFAULTS, false).quoted(0)).toThrow(RangeError);
   });
 
-  it("refuse a shared value they cannot print exactly: a DateTime64 finer than milliseconds", () => {
-    // Dynamic with no types of its own: one row in the shared variant, DateTime64(6) tick 1.
-    const bytes = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0x13, 6];
+  /** A Dynamic with no types of its own whose one row is the shared value `value`. */
+  function sharedDynamic(value: number[]): Column<unknown> {
+    const prefix = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     const d = createColumn("Dynamic");
-    const r = new ByteReader(new Uint8Array([...bytes, 1, 0, 0, 0, 0, 0, 0, 0]));
+    const r = new ByteReader(new Uint8Array([...prefix, 0, value.length, ...value]));
     d.readPrefix(r);
     d.decode(r, 1);
-    expect(() => compile(d, DEFAULTS, false).compact(0)).toThrow(/DateTime64\(6\)/);
+    return d;
+  }
+
+  it("print shared values exactly as the same values in their own column", () => {
+    const tick = [0x15, 0xcd, 0x5b, 0x07, 0, 0, 0, 0]; // 123456789
+    const cases: [number[], string][] = [
+      // DateTime64(9), and in an Array.
+      [[0x13, 9, ...tick], '"1970-01-01 00:00:00.123456789"'],
+      [[0x1e, 0x13, 6, 1, ...tick], '["1970-01-01 00:02:03.456789"]'],
+      // Strings: valid UTF-8 with U+FFFD, and invalid bytes, also in a Nullable and a Map.
+      [[0x15, 5, 0x61, 0xef, 0xbf, 0xbd, 0x62], '"a\uFFFDb"'],
+      [[0x15, 2, 0xff, 0x41], '"\uFFFDA"'],
+      [[0x23, 0x15, 0, 2, 0xff, 0x41], '"\uFFFDA"'],
+      [[0x27, 0x15, 0x15, 1, 1, 0x6b, 2, 0xff, 0x41], '{"k":"\uFFFDA"}'],
+      // LowCardinality(Nullable(String)) and a Variant inside a Tuple.
+      [[0x1e, 0x26, 0x23, 0x15, 2, 1, 0, 1, 0x78], '[null,"x"]'],
+      [[0x1f, 1, 0x2a, 2, 0x09, 0x15, 1, 1, 0x7a], '["z"]'],
+    ];
+    for (const [value, want] of cases) {
+      expect(
+        compile(sharedDynamic(value), { ...DEFAULTS, timezone: "UTC" }, false).compact(0),
+      ).toBe(want);
+    }
+  });
+
+  it("print a JSON path's %2E as a dot with json_type_escape_dots_in_keys", () => {
+    const j = new JsonColumn();
+    j.append({ "a%2Eb": 1, x: { "y%2Ez": 2 }, "c%2e": 3 });
+    expect(compile(j, DEFAULTS, false).compact(0)).toBe('{"a%2Eb":1,"c%2e":3,"x":{"y%2Ez":2}}');
+    const r = compile(j, { ...DEFAULTS, escapeDotsInKeys: true }, false);
+    expect(r.compact(0)).toBe('{"a.b":1,"c%2e":3,"x":{"y.z":2}}');
+    expect(r.value(0)).toStrictEqual(JSON.parse(r.compact(0)));
   });
 });
 

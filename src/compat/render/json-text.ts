@@ -38,6 +38,8 @@ import { Int128Column, Int256Column, UInt128Column, UInt256Column } from "../../
  * `system.settings` (see `jsonOutputDefaults`), so the server's own defaults decide the output.
  */
 export interface JsonOutputDefaults {
+  /** json_type_escape_dots_in_keys: a JSON path's `%2E` prints as a dot within its key. */
+  escapeDotsInKeys: boolean;
   /** output_format_json_quote_64bit_integers: (U)Int64/128/256 as strings. */
   quote64bit: boolean;
   /** output_format_json_quote_decimals */
@@ -865,7 +867,8 @@ function json(c: JsonColumn, d: JsonOutputDefaults, v: boolean): Renderer {
     leaves.sort((a, b) => byCodePoint(a[0], b[0]));
     const root: JsonTree = [];
     for (const [path, r, at] of leaves) {
-      const parts = path.split(".");
+      let parts = path.split(".");
+      if (d.escapeDotsInKeys) parts = parts.map((p) => p.replaceAll("%2E", "."));
       let cur = root;
       for (let i = 0; i < parts.length - 1; i++) {
         const last = cur[cur.length - 1];

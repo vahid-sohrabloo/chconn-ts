@@ -25,7 +25,7 @@ const SETTINGS_SQL = `SELECT name, value FROM system.settings WHERE name LIKE 'o
   'output_format_float_precision', 'output_format_trim_fixed_string', 'output_format_write_statistics',
   'format_json_object_each_row_column_for_object_name', 'session_timezone', 'rows_before_aggregation',
   'output_format_values_escape_quote_with_quote', 'bool_true_representation', 'bool_false_representation',
-  'low_cardinality_allow_in_native_format')
+  'low_cardinality_allow_in_native_format', 'json_type_escape_dots_in_keys')
   ORDER BY name FORMAT JSONEachRow`;
 
 const f64 = (hex) => `reinterpretAsFloat64(unhex('${hex}'))`; // big-endian hex, reversed below
@@ -434,6 +434,23 @@ const CASES = [
       )::JSON(t.u Nullable(Int64), w Nullable(String), max_dynamic_paths=2) AS j,
       [j, '{"y":2}'::JSON(t.u Nullable(Int64), w Nullable(String), max_dynamic_paths=2)] AS aj
       FROM (SELECT arrayJoin(range(5)) AS n)) ORDER BY n`,
+  },
+  {
+    // Shared variant and shared data values that need their exact bytes: sub-millisecond times,
+    // and strings with U+FFFD or bytes that are not UTF-8.
+    name: "vdj_shared_exact",
+    sql: `SELECT '{"a":1,"t":"2020-01-01 00:00:00.123456789","s":["x","y"]}'::JSON(max_dynamic_paths=1) AS j,
+      toDateTime64('2020-01-02 03:04:05.123456', 6, 'UTC')::Dynamic(max_types=0) AS d,
+      concat('a', unhex('efbfbd'), 'b')::Dynamic(max_types=0) AS fffd,
+      unhex('ff41')::Dynamic(max_types=0) AS bad,
+      [unhex('ff42'), 'ok']::Array(String)::Dynamic(max_types=0) AS abad,
+      CAST((1, 'q') AS Tuple(a Int8, b LowCardinality(Nullable(String))))::Dynamic(max_types=0) AS lc`,
+  },
+  {
+    name: "json_escaped_dots",
+    sql: `SELECT '{"a.b":1,"a":{"b":2},"c":{"d.e":"x"}}'::JSON AS j,
+      '{"p.q":[1],"r":"s"}'::JSON(max_dynamic_paths=0) AS shared`,
+    settings: { json_type_escape_dots_in_keys: 1 },
   },
   {
     name: "vdj_quoted",
