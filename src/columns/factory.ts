@@ -43,6 +43,10 @@ import { Int128Column, Int256Column, UInt128Column, UInt256Column } from "./wide
 
 type Make = () => Column<unknown>;
 
+/** The server's limits on Dynamic's max_types and JSON's max_dynamic_types and max_dynamic_paths. */
+const MAX_DYNAMIC_TYPES = 254;
+const MAX_DYNAMIC_PATHS = 10000;
+
 const simple = new Map<string, Make>([
   ["Int8", () => new Int8Column()],
   ["Int16", () => new Int16Column()],
@@ -243,12 +247,24 @@ class Factory {
         if (args.length > 1 || (args[0] && this.setting(node, args[0]) !== "max_types")) {
           this.bad(node, "expected no argument or max_types=N");
         }
+        if (args[0]) this.limit(node, args[0], MAX_DYNAMIC_TYPES);
         return new DynamicColumn(formatType(node));
       case "JSON":
         return this.json(node, depth);
       default:
         throw new UnsupportedTypeError(this.full, name);
     }
+  }
+
+  /** The value of a `name=value` argument, which must be in [0, max]. */
+  private limit(node: TypeNode, arg: TypeArg, max: number): number {
+    if (arg.kind !== "setting" || arg.value < 0 || arg.value > max) {
+      this.bad(
+        node,
+        `expected ${arg.kind === "setting" ? arg.name : "a setting"} between 0 and ${max}`,
+      );
+    }
+    return arg.value;
   }
 
   /** The name of a `name=value` argument. */
@@ -264,9 +280,11 @@ class Factory {
       if (a.kind === "named") typed.push([a.name, this.build(a.node, depth + 1)]);
       else if (a.kind === "skip") (a.regexp ? params.skipRegexp : params.skip)?.push(a.value);
       else if (a.kind !== "setting") this.bad(node, "expected typed paths, settings and SKIPs");
-      else if (a.name === "max_dynamic_paths") params.maxDynamicPaths = a.value;
-      else if (a.name === "max_dynamic_types") params.maxDynamicTypes = a.value;
-      else this.bad(node, `unknown parameter ${a.name}`);
+      else if (a.name === "max_dynamic_paths") {
+        params.maxDynamicPaths = this.limit(node, a, MAX_DYNAMIC_PATHS);
+      } else if (a.name === "max_dynamic_types") {
+        params.maxDynamicTypes = this.limit(node, a, MAX_DYNAMIC_TYPES);
+      } else this.bad(node, `unknown parameter ${a.name}`);
     }
     return new JsonColumn(typed, params);
   }

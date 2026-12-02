@@ -105,6 +105,20 @@ describe("createColumn for Variant, Dynamic and JSON", () => {
     "Dynamic(max_paths=5)",
     "JSON(max_types=1)",
     "JSON(UInt8)",
+    "Variant(Nullable(String))",
+    "Variant(LowCardinality(Nullable(String)))",
+    "Variant(String, Variant(UInt8))",
+    "Variant(Dynamic)",
+    "Variant(Nothing)",
+    "Variant(String, String)",
+    "Variant(String, Array(UInt8), Array(UInt8))",
+    "Dynamic(max_types=255)",
+    "Dynamic(max_types=-1)",
+    "JSON(max_dynamic_types=255)",
+    "JSON(max_dynamic_paths=10001)",
+    "JSON(max_dynamic_paths=-1)",
+    "JSON(a UInt8, a String)",
+    "JSON(a UInt8, `a` String)",
   ])("rejects %s with DecodeError", (t) => {
     expect(() => createColumn(t)).toThrow(DecodeError);
   });
@@ -192,6 +206,17 @@ describe("DynamicColumn", () => {
     expect(c.valueAt(1)).toBe(1n);
     expect(() => c.append({ type: "NoSuchType", value: 1 })).toThrow(RangeError);
     expect(() => c.append({ type: "SharedVariant", value: 1 })).toThrow(RangeError);
+    // Types the server does not allow inside a Variant.
+    for (const type of [
+      "Nullable(Int32)",
+      "LowCardinality(Nullable(String))",
+      "Variant(String)",
+      "Dynamic",
+      "Nothing",
+    ]) {
+      expect(() => c.append({ type, value: null })).toThrow(RangeError);
+    }
+    expect(c.variant.variants).toHaveLength(4);
     const { bytes, out } = roundTrip(c);
     expect(all(out)).toEqual(all(c));
     // V1, max types, the types, then Variant's mode.

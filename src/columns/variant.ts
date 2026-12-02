@@ -1,7 +1,7 @@
 import { DecodeError } from "../errors.js";
 import type { ByteReader, ByteWriter } from "../internal/bytes.js";
 import type { Column } from "./column.js";
-import { formatType, parseType } from "./type-parser.js";
+import { formatType, parseType, type TypeNode } from "./type-parser.js";
 
 /** A Variant or Dynamic row: the type of the value's variant, and the value as that column reads it. */
 export interface VariantValue {
@@ -25,6 +25,24 @@ export function canonicalType(type: string): string | undefined {
   }
 }
 
+/** Why the server does not allow `type` inside a Variant (or Dynamic), or undefined. */
+function notAVariantMember(type: string): string | undefined {
+  let node: TypeNode;
+  try {
+    node = parseType(type);
+  } catch {
+    return undefined;
+  }
+  const inner = node.args[0];
+  const lcNullable =
+    node.name === "LowCardinality" && inner?.kind === "type" && inner.node.name === "Nullable";
+  if (node.name === "Nullable" || lcNullable) return "Nullable types are not allowed in a Variant";
+  if (node.name === "Variant") return "nested Variant types are not allowed";
+  if (node.name === "Dynamic") return "Dynamic is not allowed in a Variant";
+  if (node.name === "Nothing") return "Nothing is not allowed in a Variant";
+  return undefined;
+}
+
 /**
  * Variant(T1, ..., Tn): one discriminator byte per row (255 is NULL) naming the variant that
  * holds the row, then each variant's rows as a column. The variants are kept sorted by type
@@ -46,6 +64,13 @@ export class VariantColumn implements Column<VariantValue | null> {
     }
     const order = variants.map((c, i) => ({ c, name: names?.[i] ?? c.type }));
     order.sort((a, b) => byName(a.name, b.name));
+    order.forEach((o, i) => {
+      const why = notAVariantMember(o.c.type);
+      if (why !== undefined) throw new RangeError(`${why}: ${o.c.type}`);
+      if (i > 0 && o.c.type === order[i - 1]?.c.type) {
+        throw new RangeError(`Variant has ${o.c.type} twice`);
+      }
+    });
     this.cols = order.map((o) => o.c);
     this.names = order.map((o) => o.name);
     this.typeName = `Variant(${this.cols.map((c) => c.type).join(", ")})`;
@@ -119,6 +144,8 @@ export class VariantColumn implements Column<VariantValue | null> {
     if (this.cols.length === NULL_DISCRIMINATOR) {
       throw new RangeError(`Variant cannot have more than ${NULL_DISCRIMINATOR} variants`);
     }
+    const why = notAVariantMember(col.type);
+    if (why !== undefined) throw new RangeError(`${why}: ${col.type}`);
     let d = 0;
     while (d < this.names.length && byName(this.names[d] as string, name) < 0) d++;
     this.cols.splice(d, 0, col);
