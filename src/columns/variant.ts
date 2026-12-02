@@ -158,6 +158,27 @@ export class VariantColumn implements Column<VariantValue | null> {
     return d;
   }
 
+  /** @internal Removes the variants with no rows, except `keep`, renumbering the rows. */
+  dropEmpty(keep?: Column<unknown>): void {
+    const to: number[] = [];
+    const cols: Column<unknown>[] = [];
+    const names: string[] = [];
+    this.cols.forEach((c, d) => {
+      if (c.length === 0 && c !== keep) return;
+      to[d] = cols.length;
+      cols.push(c);
+      names.push(this.names[d] as string);
+    });
+    if (cols.length === this.cols.length || cols.length === 0) return;
+    for (let i = 0; i < this.len; i++) {
+      const d = this.disc[i] as number;
+      if (d !== NULL_DISCRIMINATOR) this.disc[i] = to[d] as number;
+    }
+    this.cols = cols;
+    this.names = names;
+    this.typeName = `Variant(${cols.map((c) => c.type).join(", ")})`;
+  }
+
   /** @internal The default of Variant is NULL. */
   appendDefault(): void {
     this.push(NULL_DISCRIMINATOR, 0);

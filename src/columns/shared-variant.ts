@@ -53,9 +53,7 @@ const UNSUPPORTED = new Map<number, string>([
   [0x21, "Set"],
   [0x24, "Function"],
   [0x25, "AggregateFunction"],
-  [0x2b, "Dynamic"],
   [0x2e, "SimpleAggregateFunction"],
-  [0x30, "JSON"],
 ]);
 /** The geo types that are Arrays, each of the one before it. */
 const GEO_ARRAYS: Record<string, string> = {
@@ -68,6 +66,28 @@ const GEO_ARRAYS: Record<string, string> = {
 
 const node = (name: string, args: TypeArg[] = []): TypeNode => ({ name, args });
 const typeArg = (n: TypeNode): TypeArg => ({ kind: "type", node: n });
+
+const setting = (name: string, value: number): TypeArg => ({ kind: "setting", name, value });
+
+/** The parameters of a binary-encoded JSON type, written as the server names the type. */
+function readJsonType(r: ByteReader, depth: number): TypeNode {
+  r.u8(); // serialization version
+  const maxPaths = r.uvarint();
+  const maxTypes = r.u8();
+  const args: TypeArg[] = [];
+  // The server's defaults (1024 paths, 32 types) are left out of the name.
+  if (maxTypes !== 32) args.push(setting("max_dynamic_types", maxTypes));
+  if (maxPaths !== 1024) args.push(setting("max_dynamic_paths", maxPaths));
+  for (let n = r.uvarint(); n > 0; n--) {
+    const name = r.string();
+    args.push({ kind: "named", name, node: readType(r, depth + 1) });
+  }
+  for (let n = r.uvarint(); n > 0; n--)
+    args.push({ kind: "skip", regexp: false, value: r.string() });
+  for (let n = r.uvarint(); n > 0; n--)
+    args.push({ kind: "skip", regexp: true, value: r.string() });
+  return node("JSON", args);
+}
 
 /** Reads one binary-encoded data type. */
 function readType(r: ByteReader, depth: number): TypeNode {
@@ -144,12 +164,52 @@ function readType(r: ByteReader, depth: number): TypeNode {
       return node(r.string());
     case 0x34:
       return node("Time64", [{ kind: "number", value: r.u8() }]);
+    case 0x2b: {
+      const maxTypes = r.u8();
+      return node("Dynamic", maxTypes === 32 ? [] : [setting("max_types", maxTypes)]);
+    }
+    case 0x30:
+      return readJsonType(r, depth);
   }
   throw new UnsupportedTypeError(`binary type 0x${tag.toString(16).padStart(2, "0")}`);
 }
 
-/** Columns that read one scalar value, by type. */
+/** Columns that read one scalar value, by type; emptied once it holds SCRATCH_MAX types. */
 const scratch = new Map<string, Column<unknown>>();
+const SCRATCH_MAX = 64;
+
+/** @internal The number of cached scratch columns, for tests. */
+export const sharedScratchSize = (): number => scratch.size;
+
+const setOwn = (obj: Record<string, unknown>, key: string, value: unknown): void => {
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+};
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  if (typeof v !== "object" || v === null) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+/** @internal Sets `value` at a dotted `path` of `obj`, making the objects on the way. */
+export function setPath(obj: Record<string, unknown>, path: string, value: unknown): void {
+  const parts = path.split(".");
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const k = parts[i] as string;
+    let next = Object.hasOwn(cur, k) ? cur[k] : undefined;
+    if (!isPlainObject(next)) {
+      next = {};
+      setOwn(cur, k, next);
+    }
+    cur = next as Record<string, unknown>;
+  }
+  setOwn(cur, parts[parts.length - 1] as string, value);
+}
+
+/** A Variant or Dynamic value without its type: JSON objects hold bare values. */
+const bare = (v: unknown): unknown =>
+  v !== null && typeof v === "object" && "type" in v && "value" in v ? v.value : v;
 
 const argNode = (a: TypeArg | undefined): TypeNode => {
   if (a?.kind === "type" || a?.kind === "named") return a.node;
@@ -196,6 +256,20 @@ function readValue(t: TypeNode, r: ByteReader): unknown {
       }
       return out;
     }
+    case "Dynamic":
+      return readShared(r);
+    case "JSON": {
+      const typed = new Map<string, TypeNode>();
+      for (const a of args) if (a.kind === "named") typed.set(a.name, a.node);
+      const out: Record<string, unknown> = {};
+      for (let n = r.uvarint(); n > 0; n--) {
+        const path = r.string();
+        const tn = typed.get(path);
+        const v = tn === undefined ? readShared(r)?.value : bare(readValue(tn, r));
+        if (v !== null && v !== undefined) setPath(out, path, v);
+      }
+      return out;
+    }
     case "Variant": {
       const d = r.u8();
       if (d === 255) return null;
@@ -207,6 +281,7 @@ function readValue(t: TypeNode, r: ByteReader): unknown {
   const type = formatType(t);
   let col = scratch.get(type);
   if (col === undefined) {
+    if (scratch.size >= SCRATCH_MAX) scratch.clear();
     col = createColumn(type);
     scratch.set(type, col);
   }
@@ -231,13 +306,18 @@ export function decodeSharedValue(b: Uint8Array): VariantValue | null {
   if (b.length === 0) return null;
   const r = new ByteReader(b);
   try {
-    const t = readType(r, 1);
-    if (t.name === "Nothing") return null;
-    return { type: formatType(t), value: readValue(t, r) };
+    return readShared(r);
   } catch (e) {
     if (e instanceof NeedMoreData) throw new DecodeError("truncated shared variant value");
     throw e;
   }
+}
+
+/** A binary-encoded type, then a value of it; null for Nothing (NULL). */
+function readShared(r: ByteReader): VariantValue | null {
+  const t = readType(r, 1);
+  if (t.name === "Nothing") return null;
+  return { type: formatType(t), value: readValue(t, r) };
 }
 
 /**

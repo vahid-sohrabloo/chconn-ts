@@ -68,7 +68,12 @@ export class DynamicColumn implements Column<VariantValue | null> {
       }
       d = this.v.addVariant(col);
     }
-    this.v.append({ type: (this.v.variants[d] as Column<unknown>).type, value: value.value });
+    try {
+      this.v.append({ type: (this.v.variants[d] as Column<unknown>).type, value: value.value });
+    } catch (e) {
+      this.v.dropEmpty(this.shared);
+      throw e;
+    }
   }
 
   /** @internal The default of Dynamic is NULL. */
@@ -76,9 +81,10 @@ export class DynamicColumn implements Column<VariantValue | null> {
     this.v.appendDefault();
   }
 
-  /** @internal */
+  /** @internal Also drops the types left with no rows. */
   truncate(length: number): void {
     this.v.truncate(length);
+    this.v.dropEmpty(this.shared);
   }
 
   reset(): void {

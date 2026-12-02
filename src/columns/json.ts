@@ -4,10 +4,10 @@ import type { Column } from "./column.js";
 import { DynamicColumn } from "./dynamic.js";
 import { MapColumn } from "./map.js";
 import { NullableColumn } from "./nullable.js";
-import { decodeSharedValue } from "./shared-variant.js";
+import { decodeSharedValue, setPath } from "./shared-variant.js";
 import { StringColumn } from "./string.js";
 import { quote, quoteIdent, quoteJsonPath } from "./type-parser.js";
-import type { VariantValue } from "./variant.js";
+import { VariantColumn, type VariantValue } from "./variant.js";
 
 // JSON serialization versions: V1 also writes a max dynamic paths count, V2 does not. The string
 // (output_format_native_write_json_as_string), flattened and V3 ones are not read.
@@ -32,69 +32,93 @@ export interface JsonParams {
 
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-function setOwn(obj: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
-}
-
-/** Sets `value` at a dotted `path` of `obj`, making the objects on the way. */
-function setPath(obj: Record<string, unknown>, path: string, value: unknown): void {
-  const parts = path.split(".");
-  let cur = obj;
-  for (let i = 0; i < parts.length - 1; i++) {
-    const k = parts[i] as string;
-    let next = Object.hasOwn(cur, k) ? cur[k] : undefined;
-    if (!isPlainObject(next)) {
-      next = {};
-      setOwn(cur, k, next);
-    }
-    cur = next as Record<string, unknown>;
-  }
-  setOwn(cur, parts[parts.length - 1] as string, value);
-}
-
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   if (typeof v !== "object" || v === null) return false;
   const proto = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
 }
 
+const NUMBERS = ["Int64-", "Int64", "UInt64", "Float64"];
+
 /**
- * The type and value a JSON leaf is written as in a dynamic path: string → String,
- * boolean → Bool, integer number → Int64, other number → Float64, bigint → Int64 (UInt64 above
- * the Int64 maximum), Date → DateTime64(3), array → Array(T) of its elements' type (integer and
- * other numbers together are Float64; any other mix is a RangeError). RangeError for anything
- * else, including null inside an array and objects inside an array.
+ * The common type of two inferred types: integers and other numbers are Float64, non-negative
+ * Int64 and UInt64 are UInt64, an empty array's Nothing takes the other element type. Undefined
+ * when there is none. `Int64-` is an Int64 with a negative value.
  */
-export function inferJsonValue(v: unknown): VariantValue {
+function common(a: string, b: string): string | undefined {
+  if (a === b || b === "Nothing") return a;
+  if (a === "Nothing") return b;
+  const na = NUMBERS.indexOf(a);
+  const nb = NUMBERS.indexOf(b);
+  if (na >= 0 && nb >= 0) {
+    if (a === "Float64" || b === "Float64") return "Float64";
+    if ((a === "Int64-" && b === "UInt64") || (a === "UInt64" && b === "Int64-")) return undefined;
+    return NUMBERS[Math.max(na, nb)];
+  }
+  if (a.startsWith("Array(") && b.startsWith("Array(")) {
+    const inner = common(a.slice(6, -1), b.slice(6, -1));
+    return inner === undefined ? undefined : `Array(${inner})`;
+  }
+  return undefined;
+}
+
+/** The inferred type of `v`, with the internal `Int64-` and `Nothing` (see `common`). */
+function inferType(v: unknown): string {
   switch (typeof v) {
     case "string":
-      return { type: "String", value: v };
+      return "String";
     case "boolean":
-      return { type: "Bool", value: v };
+      return "Bool";
     case "number":
-      return Number.isInteger(v)
-        ? { type: "Int64", value: BigInt(v) }
-        : { type: "Float64", value: v };
-    case "bigint":
-      if (v >= I64_MIN && v <= I64_MAX) return { type: "Int64", value: v };
-      if (v > I64_MAX && v <= U64_MAX) return { type: "UInt64", value: v };
-      throw new RangeError(`JSON value ${v} is out of the Int64 and UInt64 ranges`);
-  }
-  if (v instanceof Date) return { type: "DateTime64(3)", value: v };
-  if (Array.isArray(v)) {
-    // An empty array is Array(String).
-    const items = v.map(inferJsonValue);
-    let inner = items[0]?.type ?? "String";
-    if (items.some((x) => x.type !== inner)) {
-      if (!items.every((x) => x.type === "Int64" || x.type === "Float64")) {
-        throw new RangeError(`JSON array mixes types ${[...new Set(items.map((x) => x.type))]}`);
-      }
-      inner = "Float64";
-      for (const x of items) if (x.type === "Int64") x.value = Number(x.value);
+      if (!Number.isInteger(v)) return "Float64";
+      return intType(BigInt(v)) ?? "Float64";
+    case "bigint": {
+      const t = intType(v);
+      if (t === undefined)
+        throw new RangeError(`JSON value ${v} is out of the Int64 and UInt64 ranges`);
+      return t;
     }
-    return { type: `Array(${inner})`, value: items.map((x) => x.value) };
+  }
+  if (v instanceof Date) return "DateTime64(3)";
+  if (Array.isArray(v)) {
+    let inner = "Nothing";
+    for (const x of v) {
+      const t = common(inner, inferType(x));
+      if (t === undefined) {
+        throw new RangeError(`JSON array mixes types ${[...new Set(v.map(inferType))]}`);
+      }
+      inner = t;
+    }
+    return `Array(${inner})`;
   }
   throw new RangeError(`cannot infer a JSON type for ${v === null ? "null" : typeof v} value`);
+}
+
+function intType(v: bigint): string | undefined {
+  if (v < I64_MIN || v > U64_MAX) return undefined;
+  return v < 0n ? "Int64-" : v > I64_MAX ? "UInt64" : "Int64";
+}
+
+/** `v` as a value of the inferred `type`. */
+function convert(v: unknown, type: string): unknown {
+  if (type === "Int64" || type === "UInt64") return BigInt(v as number | bigint);
+  if (type === "Float64") return Number(v);
+  if (type.startsWith("Array(")) return (v as unknown[]).map((x) => convert(x, type.slice(6, -1)));
+  return v;
+}
+
+/**
+ * The type and value a JSON leaf is written as in a dynamic path, inferred as the server infers
+ * JSON input: string → String, boolean → Bool, integer → Int64 (UInt64 from 2^63 to 2^64 - 1,
+ * Float64 beyond for a number, RangeError beyond for a bigint), other number → Float64,
+ * Date → DateTime64(3), array → Array(T) of its elements' common type (integers with other
+ * numbers are Float64, non-negative integers with UInt64 ones UInt64; an empty array is
+ * Array(String)). Any other mix, null inside an array, objects inside an array and anything else
+ * are a RangeError.
+ */
+export function inferJsonValue(v: unknown): VariantValue {
+  const type = inferType(v).replaceAll("Int64-", "Int64").replaceAll("Nothing", "String");
+  return { type, value: convert(v, type) };
 }
 
 /**
@@ -104,7 +128,10 @@ export function inferJsonValue(v: unknown): VariantValue {
  * objects; NULL and absent paths are left out. `append` flattens nested plain objects into
  * paths: a typed path takes the value as its column does, any other leaf goes to a dynamic path
  * typed by `inferJsonValue`, and null or undefined leaves the path absent (a typed path then gets
- * NULL or its type's default). Paths matching a SKIP are dropped.
+ * NULL or its type's default). Paths matching a SKIP are dropped; a SKIP REGEXP is matched as a
+ * JavaScript RegExp (anywhere in the path), compiled on the first append that needs it. A path
+ * given twice, or a leaf where a typed path continues (`{ a: 1 }` with typed `a.b`), is a
+ * RangeError. Typed Variant and Dynamic paths read as bare values, like dynamic paths.
  */
 export class JsonColumn implements Column<Record<string, unknown>> {
   readonly type: string;
@@ -112,7 +139,9 @@ export class JsonColumn implements Column<Record<string, unknown>> {
   private readonly typed: Column<unknown>[];
   private readonly typedIndex: Map<string, number>;
   private readonly skip: string[];
-  private readonly skipRe: RegExp[];
+  private readonly skipRegexp: string[];
+  /** `skipRegexp` compiled, on the first append that needs it. */
+  private skipRe: RegExp[] | undefined;
   private dynamic = new Map<string, DynamicColumn>();
   private shared = new MapColumn(new StringColumn(), new StringColumn());
   private rows = 0;
@@ -125,7 +154,7 @@ export class JsonColumn implements Column<Record<string, unknown>> {
     if (this.typedIndex.size !== sorted.length)
       throw new RangeError("JSON has a duplicate typed path");
     this.skip = params.skip ?? [];
-    this.skipRe = (params.skipRegexp ?? []).map((re) => new RegExp(re));
+    this.skipRegexp = params.skipRegexp ?? [];
     // The server's canonical order: settings, typed paths, SKIPs.
     const parts: string[] = [];
     if (params.maxDynamicTypes !== undefined)
@@ -136,7 +165,7 @@ export class JsonColumn implements Column<Record<string, unknown>> {
       parts.push(`${quoteJsonPath(p)} ${c.type}`);
     });
     for (const p of this.skip) parts.push(`SKIP ${quoteIdent(p)}`);
-    for (const re of params.skipRegexp ?? []) parts.push(`SKIP REGEXP ${quote(re)}`);
+    for (const re of this.skipRegexp) parts.push(`SKIP REGEXP ${quote(re)}`);
     this.type = parts.length ? `JSON(${parts.join(", ")})` : "JSON";
   }
 
@@ -150,7 +179,7 @@ export class JsonColumn implements Column<Record<string, unknown>> {
     }
     const out: Record<string, unknown> = {};
     this.typed.forEach((c, k) => {
-      const v = c.at(i);
+      const v = c instanceof VariantColumn || c instanceof DynamicColumn ? c.valueAt(i) : c.at(i);
       if (v !== null) setPath(out, this.typedPaths[k] as string, v);
     });
     for (const [path, c] of this.dynamic) {
@@ -194,7 +223,7 @@ export class JsonColumn implements Column<Record<string, unknown>> {
       this.rows++;
     } catch (e) {
       for (const p of added) this.dynamic.delete(p);
-      this.truncate(rows);
+      this.truncate(rows); // also drops the variants this row added to a Dynamic
       throw e;
     }
   }
@@ -210,20 +239,35 @@ export class JsonColumn implements Column<Record<string, unknown>> {
       if (v === null || v === undefined) continue;
       const t = this.typedIndex.get(path);
       if (t !== undefined) {
+        if (typedValues.has(t)) throw new RangeError(`JSON path ${path} is given twice`);
         typedValues.set(t, v);
         continue;
       }
       if (this.skipped(path)) continue;
       if (isPlainObject(v)) this.flatten(v, path, typedValues, dynamicValues);
-      else dynamicValues.set(path, inferJsonValue(v));
+      else {
+        if (dynamicValues.has(path)) throw new RangeError(`JSON path ${path} is given twice`);
+        if (this.typedPaths.some((p) => p.startsWith(`${path}.`))) {
+          throw new RangeError(`JSON path ${path} is a value where a typed path continues`);
+        }
+        dynamicValues.set(path, inferJsonValue(v));
+      }
     }
   }
 
   private skipped(path: string): boolean {
-    return (
-      this.skip.some((s) => path === s || path.startsWith(`${s}.`)) ||
-      this.skipRe.some((re) => re.test(path))
-    );
+    if (this.skip.some((s) => path === s || path.startsWith(`${s}.`))) return true;
+    this.skipRe ??= this.skipRegexp.map((re) => {
+      try {
+        return new RegExp(re);
+      } catch (e) {
+        throw new RangeError(
+          `${this.type}: SKIP REGEXP ${quote(re)} is not a JavaScript regular expression`,
+          { cause: e },
+        );
+      }
+    });
+    return this.skipRe.some((re) => re.test(path));
   }
 
   /** @internal An empty object. */

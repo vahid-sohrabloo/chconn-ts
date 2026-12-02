@@ -5,7 +5,7 @@ import { DynamicColumn } from "../../src/columns/dynamic.js";
 import { createColumn } from "../../src/columns/factory.js";
 import { inferJsonValue, JsonColumn } from "../../src/columns/json.js";
 import { Int64Column, UInt8Column } from "../../src/columns/numeric.js";
-import { decodeSharedValue } from "../../src/columns/shared-variant.js";
+import { decodeSharedValue, sharedScratchSize } from "../../src/columns/shared-variant.js";
 import { StringColumn } from "../../src/columns/string.js";
 import { formatType, parseType } from "../../src/columns/type-parser.js";
 import { VariantColumn } from "../../src/columns/variant.js";
@@ -280,19 +280,86 @@ describe("DynamicColumn", () => {
   });
 
   it("throws UnsupportedTypeError for a shared value of a type it cannot read", () => {
-    expect(() => decodeSharedValue(new Uint8Array([0x30, 0]))).toThrow(UnsupportedTypeError);
-    expect(() => decodeSharedValue(new Uint8Array([0x30, 0]))).toThrow(/JSON/);
-    expect(() => decodeSharedValue(new Uint8Array([0x2b, 0]))).toThrow(/Dynamic/);
+    expect(() => decodeSharedValue(new Uint8Array([0x25, 0]))).toThrow(UnsupportedTypeError);
+    expect(() => decodeSharedValue(new Uint8Array([0x25, 0]))).toThrow(/AggregateFunction/);
     expect(() => decodeSharedValue(new Uint8Array([0x0a, 1]))).toThrow(DecodeError);
+  });
+
+  it("reads JSON and Dynamic values in the shared variant and in JSON shared data", async () => {
+    // From 26.8: JSON(max_dynamic_paths=0) with Array(JSON) and Int64 paths in shared data, a
+    // Map(String, Dynamic) and a JSON(t UInt8) in Dynamic(max_types=0) shared variants.
+    const server = new Uint8Array(readFileSync("testdata/native/shared_json_dynamic.native"));
+    const chunks: Uint8Array[] = [];
+    const writer = new NativeWriter({ write: (c) => void chunks.push(c.slice()) });
+    const got: unknown[][] = [];
+    for await (const b of new NativeReader([server])) {
+      for (let i = 0; i < b.rows; i++) got.push(b.columns.map((c) => c.at(i)));
+      await writer.writeBlock(
+        Object.fromEntries(b.names.map((n, i) => [n, b.columns[i]])) as never,
+      );
+    }
+    expect(Buffer.concat(chunks)).toEqual(Buffer.from(server));
+    expect(got).toEqual([
+      [
+        { a: [{ b: 1n }, { c: ["x"] }], d: { e: 1n } },
+        {
+          type: "Map(String, Dynamic)",
+          value: new Map<string, unknown>([
+            ["k", { type: "String", value: "v" }],
+            ["n", null],
+          ]),
+        },
+        { type: "JSON(max_dynamic_paths=0, t UInt8)", value: { t: 5, u: "w" } },
+      ],
+    ]);
+  });
+
+  it("names a binary Dynamic or JSON type as the server does", () => {
+    // Dynamic(max_types=32) is the default; so are JSON's 1024 paths and 32 types.
+    const v = (bytes: number[]) => decodeSharedValue(new Uint8Array(bytes))?.type;
+    expect(v([0x1e, 0x2b, 0x20, 0])).toBe("Array(Dynamic)");
+    expect(v([0x1e, 0x2b, 0x05, 0])).toBe("Array(Dynamic(max_types=5))");
+    expect(v([0x1e, 0x30, 0, 0x80, 0x08, 0x20, 0, 0, 0, 0])).toBe("Array(JSON)");
+    expect(v([0x1e, 0x30, 0, 0x80, 0x02, 0x10, 0, 1, ...str("a.b"), 1, ...str("x"), 0])).toBe(
+      "Array(JSON(max_dynamic_types=16, max_dynamic_paths=256, SKIP `a.b`, SKIP REGEXP 'x'))",
+    );
+  });
+
+  it("keeps a bounded cache of the columns it reads shared values with", () => {
+    for (let n = 1; n <= 100; n++) {
+      // FixedString(n): a new type each time.
+      expect(decodeSharedValue(new Uint8Array([0x16, n, ...new Array(n).fill(0x61)]))?.type).toBe(
+        `FixedString(${n})`,
+      );
+    }
+    expect(sharedScratchSize()).toBeLessThanOrEqual(64);
   });
 });
 
 describe("JsonColumn", () => {
   it("infers dynamic path types", () => {
     expect(
-      ["s", true, -3, 1.5, 5n, 1n << 63n, new Date(0), [1, 2], [1, 2.5], [["a"], []], []].map(
-        inferJsonValue,
-      ),
+      [
+        "s",
+        true,
+        -3,
+        1.5,
+        5n,
+        1n << 63n,
+        new Date(0),
+        [1, 2],
+        [1, 2.5],
+        [["a"], []],
+        [],
+        2 ** 63,
+        1e20,
+        -1e20,
+        [1, 2 ** 63],
+        [1n, 1n << 63n],
+        [[1], [2.5]],
+        [[], [1]],
+        [[], []],
+      ].map(inferJsonValue),
     ).toEqual([
       { type: "String", value: "s" },
       { type: "Bool", value: true },
@@ -305,10 +372,58 @@ describe("JsonColumn", () => {
       { type: "Array(Float64)", value: [1, 2.5] },
       { type: "Array(Array(String))", value: [["a"], []] },
       { type: "Array(String)", value: [] },
+      { type: "UInt64", value: 1n << 63n },
+      { type: "Float64", value: 1e20 },
+      { type: "Float64", value: -1e20 },
+      { type: "Array(UInt64)", value: [1n, 1n << 63n] },
+      { type: "Array(UInt64)", value: [1n, 1n << 63n] },
+      { type: "Array(Array(Float64))", value: [[1], [2.5]] },
+      { type: "Array(Array(Int64))", value: [[], [1n]] },
+      { type: "Array(Array(String))", value: [[], []] },
     ]);
-    for (const bad of [[1, "a"], [null], [{}], 1n << 64n, -(1n << 63n) - 1n, Symbol(), new Map()]) {
+    for (const bad of [
+      [1, "a"],
+      [null],
+      [{}],
+      [-1, 2 ** 63],
+      [true, 1],
+      1n << 64n,
+      -(1n << 63n) - 1n,
+      Symbol(),
+      new Map(),
+    ]) {
       expect(() => inferJsonValue(bad)).toThrow(RangeError);
     }
+  });
+
+  it("reads a SKIP REGEXP JavaScript cannot compile, and refuses appends to it", () => {
+    const t = "JSON(SKIP REGEXP '(?i)foo')";
+    const c = createColumn(t) as JsonColumn;
+    expect(c.type).toBe(t);
+    const w = new ByteWriter();
+    // V1 prefix with no paths, then one row of empty shared data.
+    w.bytes(new Uint8Array([...u64(0), 0, 0, ...u64(0)]));
+    const r = new ByteReader(w.finish().slice());
+    c.readPrefix(r);
+    c.decode(r, 1);
+    expect(c.at(0)).toEqual({});
+    expect(() => c.append({ a: 1 })).toThrow(/SKIP REGEXP '\(\?i\)foo'/);
+    expect(c.length).toBe(1);
+  });
+
+  it("refuses a path given twice, or a path that is also inside a typed path", () => {
+    expect(() => new JsonColumn().append({ a: { b: 1 }, "a.b": 3 })).toThrow(RangeError);
+    const typed = createColumn("JSON(a.b UInt32)") as JsonColumn;
+    expect(() => typed.append({ a: 5 })).toThrow(RangeError);
+    expect(() => typed.append({ a: { b: 1 }, "a.b": 2 })).toThrow(RangeError);
+    expect(typed.length).toBe(0);
+  });
+
+  it("returns typed Variant and Dynamic paths as bare values, as dynamic paths are", () => {
+    const c = createColumn("JSON(v Variant(String, UInt8), d Dynamic)");
+    c.append({ v: { type: "UInt8", value: 3 }, d: { type: "String", value: "s" } });
+    c.append({});
+    expect(all(c)).toEqual([{ v: 3, d: "s" }, {}]);
   });
 
   it("flattens objects into typed and dynamic paths and nests them back", () => {
@@ -324,6 +439,24 @@ describe("JsonColumn", () => {
     const { out } = roundTrip(c);
     expect(all(out)).toEqual(all(c));
     expect(() => c.append([] as unknown as Record<string, unknown>)).toThrow(RangeError);
+  });
+
+  it("adds no variant to an existing path when an append fails", () => {
+    const c = new JsonColumn();
+    c.append({ a: 1 });
+    expect(() => c.append({ a: "s", b: new Date(Number.NaN) })).toThrow();
+    expect(c.length).toBe(1);
+    const w = new ByteWriter();
+    c.writePrefix(w);
+    c.encode(w);
+    // Path a's Dynamic lists only Int64.
+    const bytes = w.finish().slice();
+    const r = new ByteReader(bytes);
+    const out = new JsonColumn();
+    out.readPrefix(r);
+    out.decode(r, 1);
+    expect(out.at(0)).toEqual({ a: 1n });
+    expect(Buffer.from(bytes).includes(Buffer.from("String"))).toBe(false);
   });
 
   it("leaves nothing behind when an append fails", () => {
