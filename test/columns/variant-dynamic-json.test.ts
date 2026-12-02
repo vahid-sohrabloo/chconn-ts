@@ -5,7 +5,11 @@ import { DynamicColumn } from "../../src/columns/dynamic.js";
 import { createColumn } from "../../src/columns/factory.js";
 import { inferJsonValue, JsonColumn } from "../../src/columns/json.js";
 import { Int64Column, UInt8Column } from "../../src/columns/numeric.js";
-import { decodeSharedValue, sharedScratchSize } from "../../src/columns/shared-variant.js";
+import {
+  decodeSharedValue,
+  sharedScratchSize,
+  sharedValueColumn,
+} from "../../src/columns/shared-variant.js";
 import { StringColumn } from "../../src/columns/string.js";
 import { formatType, parseType } from "../../src/columns/type-parser.js";
 import { VariantColumn } from "../../src/columns/variant.js";
@@ -330,6 +334,22 @@ describe("DynamicColumn", () => {
     const json = [0x30, 0, 0x80, 0x08, 0x20, 1, ...str("t"), 0x20, 2, ...str("type"), 0x15];
     const bytes = [...json, ...str("value"), 0x01, 0, 0, 1, ...str("t"), ...str("x"), 2];
     expect(decodeSharedValue(new Uint8Array(bytes))?.value).toEqual({ t: { type: "x", value: 2 } });
+  });
+
+  it("rejects an array count no value could have, and bytes after the value", () => {
+    const huge = [0x80, 0x80, 0x80, 0x80, 0x80, 0x20]; // 2^40
+    for (const bytes of [
+      [0x1e, 0x1f, 0, ...huge], // Array(Tuple()): elements of no bytes
+      [0x1e, 0x00, ...huge], // Array(Nothing)
+      [0x27, 0x1f, 0, 0x1f, 0, ...huge], // Map(Tuple(), Tuple())
+      [0x1e, 0x07, 5, 1], // Array(Int8): 5 elements, 1 byte
+    ]) {
+      expect(() => decodeSharedValue(new Uint8Array(bytes))).toThrow(DecodeError);
+      expect(() => sharedValueColumn(new Uint8Array(bytes))).toThrow(DecodeError);
+    }
+    expect(decodeSharedValue(new Uint8Array([0x1e, 0x1f, 0, 3]))?.value).toEqual([[], [], []]);
+    expect(sharedValueColumn(new Uint8Array([0x07, 1]))?.at(0)).toBe(1);
+    expect(() => sharedValueColumn(new Uint8Array([0x07, 1, 2]))).toThrow(DecodeError);
   });
 
   it("keeps a bounded cache of the columns it reads shared values with", () => {

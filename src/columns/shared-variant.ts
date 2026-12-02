@@ -215,6 +215,26 @@ const argNode = (a: TypeArg | undefined): TypeNode => {
   throw new DecodeError("invalid binary type");
 };
 
+/** Elements of a binary value of no bytes (Nothing, Tuple()) beyond this many are refused. */
+const MAX_EMPTY_ELEMENTS = 1 << 20;
+
+/** Whether a binary value of type `t` has no bytes. */
+const noBytes = (t: TypeNode): boolean =>
+  t.name === "Nothing" || (t.name === "Tuple" && t.args.every((a) => noBytes(argNode(a))));
+
+/**
+ * Reads an Array or Map element count. Each element of `types` takes at least a byte, so a count
+ * past the bytes left cannot be real, unless they all take none; then it is capped.
+ */
+function count(r: ByteReader, types: TypeNode[]): number {
+  const n = r.uvarint();
+  if (n <= r.remaining()) return n;
+  if (types.every(noBytes) && n <= MAX_EMPTY_ELEMENTS) return n;
+  throw new DecodeError(
+    `binary value has ${n} elements, more than its ${r.remaining()} bytes hold`,
+  );
+}
+
 /** Reads one value of type `t` in ClickHouse's binary (RowBinary) encoding. */
 function readValue(t: TypeNode, r: ByteReader): unknown {
   const { name, args } = t;
@@ -249,7 +269,7 @@ function readValue(t: TypeNode, r: ByteReader): unknown {
     }
     case "Map": {
       const out = new Map<unknown, unknown>();
-      for (let i = r.uvarint(); i > 0; i--) {
+      for (let i = count(r, [argNode(args[0]), argNode(args[1])]); i > 0; i--) {
         const k = readValue(argNode(args[0]), r);
         out.set(k, readValue(argNode(args[1]), r));
       }
@@ -309,7 +329,7 @@ function scratchOf(t: TypeNode): Column<unknown> {
 
 function readArray(inner: TypeNode, r: ByteReader): unknown[] {
   const out: unknown[] = [];
-  for (let i = r.uvarint(); i > 0; i--) out.push(readValue(inner, r));
+  for (let i = count(r, [inner]); i > 0; i--) out.push(readValue(inner, r));
   return out;
 }
 
@@ -392,12 +412,13 @@ function gatherOf(t: TypeNode): Gather {
     }
     case "Array":
     case "Nested": {
-      const inner = gatherOf(name === "Array" ? argNode(args[0]) : node("Tuple", args));
+      const el = name === "Array" ? argNode(args[0]) : node("Tuple", args);
+      const inner = gatherOf(el);
       const offs = offsetsOf();
       let n = 0;
       return {
         add(r) {
-          for (let i = r.uvarint(); i > 0; i--, n++) inner.add(r);
+          for (let i = count(r, [el]); i > 0; i--, n++) inner.add(r);
           offs.ends.push(n);
         },
         addDefault: () => offs.ends.push(n),
@@ -409,13 +430,14 @@ function gatherOf(t: TypeNode): Gather {
       };
     }
     case "Map": {
-      const keys = gatherOf(argNode(args[0]));
-      const values = gatherOf(argNode(args[1]));
+      const types = [argNode(args[0]), argNode(args[1])];
+      const keys = gatherOf(types[0] as TypeNode);
+      const values = gatherOf(types[1] as TypeNode);
       const offs = offsetsOf();
       let n = 0;
       return {
         add(r) {
-          for (let i = r.uvarint(); i > 0; i--, n++) {
+          for (let i = count(r, types); i > 0; i--, n++) {
             keys.add(r);
             values.add(r);
           }
@@ -646,6 +668,7 @@ export function sharedValueColumn(b: Uint8Array): Column<unknown> | null {
     if (t.name === "Nothing") return null;
     const g = gatherOf(t);
     g.add(r);
+    if (r.remaining() !== 0) throw new DecodeError("bytes after a shared variant value");
     const w = new ByteWriter();
     g.prefix(w);
     g.data(w);
