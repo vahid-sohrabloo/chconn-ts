@@ -652,6 +652,57 @@ describe("InsertStream", () => {
     await s[Symbol.asyncDispose]();
   });
 
+  it("checks the connection with a ping after an exception that came once data was sent", async () => {
+    const { conn, t } = await open();
+    t.onWrite = () => {
+      t.onWrite = undefined;
+      t.serve(INSERT_HEADER);
+    };
+    const n = createColumn("UInt64");
+    n.append(1n);
+    let writes = 0;
+    const p = conn.insert("INSERT INTO t VALUES", { n }).catch((e: unknown) => e);
+    t.onWrite = (d) => {
+      writes++;
+      // After the data and its end: the exception; then answer the ping.
+      if (writes === 1) t.serve(exception(27, "cannot parse"));
+      if (d.length === 1 && d[0] === 4) t.serve(PONG);
+    };
+    expect(await p).toBeInstanceOf(ClickHouseError);
+    expect(conn.state).toBe("idle");
+  });
+
+  it("the ping after an insert error honours the statement's abort signal", async () => {
+    const { conn, t } = await open({ cancelTimeoutMs: Number.POSITIVE_INFINITY });
+    t.onWrite = () => {
+      t.onWrite = undefined;
+      t.serve(INSERT_HEADER);
+    };
+    const ac = new AbortController();
+    const n = createColumn("UInt64");
+    n.append(1n);
+    const p = conn
+      .insert("INSERT INTO t VALUES", { n }, { signal: ac.signal })
+      .catch((e: unknown) => e);
+    let pinged!: () => void;
+    const ping = new Promise<void>((r) => {
+      pinged = r;
+    });
+    let served = false;
+    t.onWrite = (d) => {
+      if (!served) {
+        served = true;
+        t.serve(exception(27, "cannot parse"));
+      }
+      if (d.length === 1 && d[0] === 4) pinged(); // never answered
+    };
+    await ping;
+    const reason = new Error("stop");
+    ac.abort(reason);
+    expect(await p).toBe(reason);
+    expect(conn.state).toBe("closed");
+  });
+
   it("dispose settles within cancelTimeoutMs and closes when a write never completes", async () => {
     const { conn, t, s } = await stream({ cancelTimeoutMs: 50 });
     t.write = () => new Promise<void>(() => {}); // the peer stopped reading
