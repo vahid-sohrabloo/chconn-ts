@@ -51,6 +51,27 @@ describe("type parser: Variant, Dynamic and JSON arguments", () => {
     ]);
   });
 
+  it.each([
+    "JSON(`SKIP` UInt8)",
+    "JSON(`skip` UInt8)",
+    "JSON(`Skip` UInt8, SKIP SKIP)",
+    "JSON(REGEXP UInt8)",
+    "JSON(max_dynamic_paths UInt8)",
+    "JSON(`SKIP.x` UInt8)",
+    "JSON(`a b` UInt8)",
+    "JSON(`1a` UInt8)",
+  ])("keeps the server's %s, whose path names look like keywords", (t) => {
+    expect(formatType(parseType(t))).toBe(t);
+    expect(createColumn(t).type).toBe(t);
+    expect(parseType(t).args[0]?.kind).toBe("named");
+  });
+
+  it("reads SKIP and REGEXP in any case, as the server does", () => {
+    expect(formatType(parseType("JSON(skip a.b, Skip regexp 'x')"))).toBe(
+      "JSON(SKIP `a.b`, SKIP REGEXP 'x')",
+    );
+  });
+
   it("keeps SKIP a plain name outside JSON", () => {
     expect(parseType("Tuple(SKIP String)").args).toEqual([
       { kind: "named", name: "SKIP", node: { name: "String", args: [] } },

@@ -114,7 +114,7 @@ class Parser {
       return { kind: "type", node: this.afterName(name) };
     }
     const first = this.ident();
-    if (first === "SKIP") {
+    if (first.toUpperCase() === "SKIP") {
       this.ws();
       const next = this.src[this.pos];
       if (next === "`" || isIdentStart(next)) {
@@ -122,7 +122,7 @@ class Parser {
           const at = this.pos;
           const word = this.ident();
           this.ws();
-          if (word === "REGEXP" && this.src[this.pos] === "'") {
+          if (word.toUpperCase() === "REGEXP" && this.src[this.pos] === "'") {
             return { kind: "skip", regexp: true, value: this.quoted("'") };
           }
           this.pos = at;
@@ -227,7 +227,11 @@ const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const quoteIdent = (s: string): string =>
   IDENT.test(s) ? s : `\`${s.replace(/[\\`]/g, "\\$&")}\``;
 
-function formatArg(arg: TypeArg): string {
+/** A JSON typed path: quoted as `quoteIdent` does, and also when it reads as the SKIP keyword. */
+export const quoteJsonPath = (s: string): string =>
+  s.toUpperCase() === "SKIP" ? `\`${s}\`` : quoteIdent(s);
+
+function formatArg(arg: TypeArg, parent: string): string {
   switch (arg.kind) {
     case "type":
       return formatType(arg.node);
@@ -236,7 +240,7 @@ function formatArg(arg: TypeArg): string {
     case "string":
       return quote(arg.value);
     case "named":
-      return `${quoteIdent(arg.name)} ${formatType(arg.node)}`;
+      return `${parent === "JSON" ? quoteJsonPath(arg.name) : quoteIdent(arg.name)} ${formatType(arg.node)}`;
     case "enum":
       return `${quote(arg.name)} = ${arg.value}`;
     case "setting":
@@ -248,5 +252,5 @@ function formatArg(arg: TypeArg): string {
 
 export function formatType(node: TypeNode): string {
   if (node.args.length === 0) return node.name === "Tuple" ? "Tuple()" : node.name;
-  return `${node.name}(${node.args.map(formatArg).join(", ")})`;
+  return `${node.name}(${node.args.map((a) => formatArg(a, node.name)).join(", ")})`;
 }

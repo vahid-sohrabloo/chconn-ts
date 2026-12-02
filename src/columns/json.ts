@@ -6,7 +6,7 @@ import { MapColumn } from "./map.js";
 import { NullableColumn } from "./nullable.js";
 import { decodeSharedValue } from "./shared-variant.js";
 import { StringColumn } from "./string.js";
-import { quote, quoteIdent } from "./type-parser.js";
+import { quote, quoteIdent, quoteJsonPath } from "./type-parser.js";
 import type { VariantValue } from "./variant.js";
 
 // JSON serialization versions: V1 also writes a max dynamic paths count, V2 does not. The string
@@ -133,7 +133,7 @@ export class JsonColumn implements Column<Record<string, unknown>> {
     if (params.maxDynamicPaths !== undefined)
       parts.push(`max_dynamic_paths=${params.maxDynamicPaths}`);
     sorted.forEach(([p, c]) => {
-      parts.push(`${quoteIdent(p)} ${c.type}`);
+      parts.push(`${quoteJsonPath(p)} ${c.type}`);
     });
     for (const p of this.skip) parts.push(`SKIP ${quoteIdent(p)}`);
     for (const re of params.skipRegexp ?? []) parts.push(`SKIP REGEXP ${quote(re)}`);
