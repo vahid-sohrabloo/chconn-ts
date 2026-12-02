@@ -215,31 +215,43 @@ const argNode = (a: TypeArg | undefined): TypeNode => {
   throw new DecodeError("invalid binary type");
 };
 
-/** Reads one value of type `t` in ClickHouse's binary (RowBinary) encoding. */
-function readValue(t: TypeNode, r: ByteReader): unknown {
+/** @internal A JSON value read exactly: typed path values, and the other paths with their types. */
+export class JsonPaths {
+  constructor(
+    readonly typed: Map<string, unknown>,
+    readonly dynamic: Map<string, VariantValue>,
+  ) {}
+}
+
+/**
+ * Reads one value of type `t` in ClickHouse's binary (RowBinary) encoding. `exact`: as its column
+ * appends it back unchanged (JSON as JsonPaths); RangeError where it cannot (a DateTime64 finer than
+ * milliseconds, a string that is not valid UTF-8).
+ */
+function readValue(t: TypeNode, r: ByteReader, exact: boolean): unknown {
   const { name, args } = t;
   const geo = GEO_ARRAYS[name];
-  if (geo !== undefined) return readArray(node(geo), r);
+  if (geo !== undefined) return readArray(node(geo), r, exact);
   switch (name) {
     case "Nothing":
       return null;
     case "Nullable":
-      return r.u8() !== 0 ? null : readValue(argNode(args[0]), r);
+      return r.u8() !== 0 ? null : readValue(argNode(args[0]), r, exact);
     case "LowCardinality":
-      return readValue(argNode(args[0]), r);
+      return readValue(argNode(args[0]), r, exact);
     case "Array":
-      return readArray(argNode(args[0]), r);
+      return readArray(argNode(args[0]), r, exact);
     case "Nested":
-      return readArray(node("Tuple", args), r);
+      return readArray(node("Tuple", args), r, exact);
     case "Point":
-      return [readValue(node("Float64"), r), readValue(node("Float64"), r)];
+      return [readValue(node("Float64"), r, exact), readValue(node("Float64"), r, exact)];
     case "Tuple": {
       if (args.length === 0 || args[0]?.kind !== "named")
-        return args.map((a) => readValue(argNode(a), r));
+        return args.map((a) => readValue(argNode(a), r, exact));
       const out: Record<string, unknown> = {};
       for (const a of args) {
         Object.defineProperty(out, (a as { name: string }).name, {
-          value: readValue(argNode(a), r),
+          value: readValue(argNode(a), r, exact),
           enumerable: true,
           writable: true,
           configurable: true,
@@ -250,26 +262,39 @@ function readValue(t: TypeNode, r: ByteReader): unknown {
     case "Map": {
       const out = new Map<unknown, unknown>();
       for (let i = r.uvarint(); i > 0; i--) {
-        const k = readValue(argNode(args[0]), r);
-        out.set(k, readValue(argNode(args[1]), r));
+        const k = readValue(argNode(args[0]), r, exact);
+        out.set(k, readValue(argNode(args[1]), r, exact));
       }
       return out;
     }
     case "Dynamic":
-      return readShared(r);
+      return readShared(r, exact);
     case "JSON": {
       const typed = new Map<string, TypeNode>();
       for (const a of args) if (a.kind === "named") typed.set(a.name, a.node);
+      if (exact) {
+        const paths = new JsonPaths(new Map(), new Map());
+        for (let n = r.uvarint(); n > 0; n--) {
+          const path = r.string();
+          const tn = typed.get(path);
+          if (tn !== undefined) paths.typed.set(path, readValue(tn, r, true));
+          else {
+            const v = readShared(r, true);
+            if (v !== null) paths.dynamic.set(path, v);
+          }
+        }
+        return paths;
+      }
       const out: Record<string, unknown> = {};
       for (let n = r.uvarint(); n > 0; n--) {
         const path = r.string();
         const tn = typed.get(path);
         const v =
           tn === undefined
-            ? readShared(r)?.value
+            ? readShared(r, false)?.value
             : tn.name === "Variant" || tn.name === "Dynamic"
-              ? bare(readValue(tn, r))
-              : readValue(tn, r);
+              ? bare(readValue(tn, r, false))
+              : readValue(tn, r, false);
         if (v !== null && v !== undefined) setPath(out, path, v);
       }
       return out;
@@ -278,11 +303,17 @@ function readValue(t: TypeNode, r: ByteReader): unknown {
       const d = r.u8();
       if (d === 255) return null;
       const v = argNode(args[d]);
-      return { type: formatType(v), value: readValue(v, r) } satisfies VariantValue;
+      return { type: formatType(v), value: readValue(v, r, exact) } satisfies VariantValue;
     }
   }
   // Every other supported type is a single value laid out as one row of its Native column.
   const type = formatType(t);
+  if (exact && name === "DateTime64") {
+    const p = args[0];
+    if (p?.kind === "number" && p.value > 3) {
+      throw new RangeError(`a shared ${type} value is not read to its full precision`);
+    }
+  }
   let col = scratch.get(type);
   if (col === undefined) {
     if (scratch.size >= SCRATCH_MAX) scratch.clear();
@@ -290,14 +321,18 @@ function readValue(t: TypeNode, r: ByteReader): unknown {
     scratch.set(type, col);
   }
   col.decode(r, 1);
-  const value = col.at(0);
+  let value = col.at(0);
+  if (value instanceof Uint8Array) value = value.slice();
   col.reset();
+  if (exact && typeof value === "string" && value.includes("\uFFFD")) {
+    throw new RangeError(`a shared ${type} value may not be valid UTF-8`);
+  }
   return value;
 }
 
-function readArray(inner: TypeNode, r: ByteReader): unknown[] {
+function readArray(inner: TypeNode, r: ByteReader, exact: boolean): unknown[] {
   const out: unknown[] = [];
-  for (let i = r.uvarint(); i > 0; i--) out.push(readValue(inner, r));
+  for (let i = r.uvarint(); i > 0; i--) out.push(readValue(inner, r, exact));
   return out;
 }
 
@@ -308,9 +343,28 @@ function readArray(inner: TypeNode, r: ByteReader): unknown[] {
  */
 export function decodeSharedValue(b: Uint8Array): VariantValue | null {
   if (b.length === 0) return null;
-  const r = new ByteReader(b);
+  return truncated(() => readShared(new ByteReader(b), false));
+}
+
+/**
+ * @internal A shared value (see decodeSharedValue) as a one-row column of its type, or null for
+ * NULL. RangeError where that column would not hold exactly the value the server holds.
+ */
+export function sharedValueColumn(b: Uint8Array): Column<unknown> | null {
+  if (b.length === 0) return null;
+  return truncated(() => {
+    const r = new ByteReader(b);
+    const t = readType(r, 1);
+    if (t.name === "Nothing") return null;
+    const col = createColumn(formatType(t));
+    col.append(readValue(t, r, true));
+    return col;
+  });
+}
+
+function truncated<T>(read: () => T): T {
   try {
-    return readShared(r);
+    return read();
   } catch (e) {
     if (e instanceof NeedMoreData) throw new DecodeError("truncated shared variant value");
     throw e;
@@ -318,10 +372,10 @@ export function decodeSharedValue(b: Uint8Array): VariantValue | null {
 }
 
 /** A binary-encoded type, then a value of it; null for Nothing (NULL). */
-function readShared(r: ByteReader): VariantValue | null {
+function readShared(r: ByteReader, exact: boolean): VariantValue | null {
   const t = readType(r, 1);
   if (t.name === "Nothing") return null;
-  return { type: formatType(t), value: readValue(t, r) };
+  return { type: formatType(t), value: readValue(t, r, exact) };
 }
 
 /**

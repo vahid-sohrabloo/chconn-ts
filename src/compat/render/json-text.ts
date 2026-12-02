@@ -8,9 +8,11 @@ import {
   DateTimeColumn,
 } from "../../columns/datetime.js";
 import { DecimalColumn } from "../../columns/decimal.js";
+import { DynamicColumn } from "../../columns/dynamic.js";
 import { EnumColumn } from "../../columns/enum.js";
 import { IntervalColumn } from "../../columns/interval.js";
 import { IPv6Column } from "../../columns/ip.js";
+import { JsonColumn } from "../../columns/json.js";
 import { LowCardinalityColumn } from "../../columns/low-cardinality.js";
 import { MapColumn } from "../../columns/map.js";
 import { NothingColumn } from "../../columns/nothing.js";
@@ -22,11 +24,13 @@ import {
   Int64Column,
   UInt64Column,
 } from "../../columns/numeric.js";
+import { SharedVariantColumn, sharedValueColumn } from "../../columns/shared-variant.js";
 import { SimpleAggregateFunctionColumn } from "../../columns/simple-aggregate.js";
 import { FixedStringColumn, StringColumn } from "../../columns/string.js";
 import { Time64Column, TimeColumn } from "../../columns/time.js";
 import { TupleColumn } from "../../columns/tuple.js";
 import { parseType } from "../../columns/type-parser.js";
+import { VariantColumn } from "../../columns/variant.js";
 import { Int128Column, Int256Column, UInt128Column, UInt256Column } from "../../columns/wide.js";
 
 /**
@@ -692,11 +696,17 @@ function array(c: ArrayColumn<unknown>, d: JsonOutputDefaults, v: boolean): Rend
   // SimpleAggregateFunction included. LowCardinality never holds one of them.
   let el = c.inner;
   while (el instanceof NullableColumn || el instanceof SimpleAggregateFunctionColumn) el = el.inner;
-  const spread = el instanceof ArrayColumn || el instanceof MapColumn || el instanceof TupleColumn;
+  const spread =
+    el instanceof ArrayColumn ||
+    el instanceof MapColumn ||
+    el instanceof TupleColumn ||
+    el instanceof JsonColumn;
   const compact = (row: number): string => `[${join(...span(offsets, row), ",", inner.compact)}]`;
   const pretty = (row: number, indent: number): string => {
     const [start, end] = span(offsets, row);
-    if (!spread || start === end) return compact(row);
+    // Elements that are not spread over lines are still printed pretty: a Variant holding a Tuple.
+    if (!spread) return `[${join(start, end, ",", (j) => inner.pretty(j, indent + 1))}]`;
+    if (start === end) return compact(row);
     const items = join(start, end, ",\n", (j) => tabs(indent + 1) + inner.pretty(j, indent + 1));
     return `[\n${items}\n${tabs(indent)}]`;
   };
@@ -773,6 +783,130 @@ function tuple(c: TupleColumn, d: JsonOutputDefaults, v: boolean): Renderer {
   return { compact, pretty, text: quoted, quoted, value };
 }
 
+/** Map keys cannot hold these types, so they have no text form. */
+const noText = (type: string) => (): never => {
+  throw new RangeError(`the TCP JSON renderer has no text form for ${type}`);
+};
+
+/** Variant and Dynamic print their value as its own type prints it, NULL as null. */
+function variant(c: VariantColumn, d: JsonOutputDefaults, v: boolean): Renderer {
+  const rs = c.variants.map((e) => compile(e, d, v));
+  const disc = c.discriminators;
+  const pos = c.positions;
+  const of = (row: number): Renderer | undefined => rs[disc[row] as number];
+  return {
+    compact: (row) => of(row)?.compact(pos[row] as number) ?? "null",
+    pretty: (row, indent) => of(row)?.pretty(pos[row] as number, indent) ?? "null",
+    text: noText(c.type),
+    quoted: noText(c.type),
+    value: (row) => {
+      const r = of(row);
+      return r === undefined ? null : r.value(pos[row] as number);
+    },
+  };
+}
+
+/** A renderer of the value in shared-variant bytes `b` (null for NULL), as its type prints it. */
+function sharedRenderer(b: Uint8Array, d: JsonOutputDefaults, v: boolean): Renderer | undefined {
+  const col = sharedValueColumn(b);
+  return col === null ? undefined : compile(col, d, v);
+}
+
+function shared(c: SharedVariantColumn, d: JsonOutputDefaults, v: boolean): Renderer {
+  const of = (row: number) => sharedRenderer(c.inner.bytesAt(row), d, v);
+  return {
+    compact: (row) => of(row)?.compact(0) ?? "null",
+    pretty: (row, indent) => of(row)?.pretty(0, indent) ?? "null",
+    text: noText(c.type),
+    quoted: noText(c.type),
+    value: (row) => of(row)?.value(0) ?? null,
+  };
+}
+
+/** Code point (UTF-8 byte) order, as the server sorts JSON paths. */
+function byCodePoint(a: string, b: string): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const x = a.codePointAt(i) as number;
+    const y = b.codePointAt(i) as number;
+    if (x !== y) return x - y;
+    if (x > 0xffff) i++;
+  }
+  return a.length - b.length;
+}
+
+/** One JSON row as a tree: each key a leaf (renderer, row) or an object, in print order. */
+type JsonTree = [key: string, node: JsonTree | [Renderer, number]][];
+
+/**
+ * JSON prints every path of a row (typed paths always, NULL as null; dynamic paths and shared data
+ * unless NULL), sorted by path, dotted paths as nested objects. A path that is both a value and
+ * an object (`a`, `a.b`) is two keys, as the server prints it.
+ */
+function json(c: JsonColumn, d: JsonOutputDefaults, v: boolean): Renderer {
+  const typed = c.typedColumns.map(([p, col]) => [p, compile(col, d, v)] as const);
+  const dynamic = [...c.dynamicColumns].map(([p, col]) => [p, compile(col, d, v), col] as const);
+  const sharedData = c.sharedData;
+  const keys = sharedData.keyColumn as StringColumn;
+  const values = sharedData.valueColumn as StringColumn;
+  const offsets = sharedData.offsets;
+  const key = (k: string): string => jsonString(v ? validUtf8Text(k) : k);
+  const tree = (row: number): JsonTree => {
+    const leaves: [string, Renderer, number][] = [];
+    for (const [p, r] of typed) leaves.push([p, r, row]);
+    for (const [p, r, col] of dynamic) {
+      if (col.variant.discriminators[row] !== 255) leaves.push([p, r, row]);
+    }
+    const [start, end] = span(offsets, row);
+    for (let j = start; j < end; j++) {
+      const r = sharedRenderer(values.bytesAt(j), d, v);
+      if (r !== undefined) leaves.push([keys.at(j), r, 0]);
+    }
+    leaves.sort((a, b) => byCodePoint(a[0], b[0]));
+    const root: JsonTree = [];
+    for (const [path, r, at] of leaves) {
+      const parts = path.split(".");
+      let cur = root;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const last = cur[cur.length - 1];
+        if (last !== undefined && last[0] === parts[i] && !isLeaf(last[1])) {
+          cur = last[1] as JsonTree;
+        } else {
+          const next: JsonTree = [];
+          cur.push([parts[i] as string, next]);
+          cur = next;
+        }
+      }
+      cur.push([parts[parts.length - 1] as string, [r, at]]);
+    }
+    return root;
+  };
+  const isLeaf = (n: JsonTree | [Renderer, number]): n is [Renderer, number] =>
+    typeof n[1] === "number";
+  const compactOf = (t: JsonTree): string =>
+    `{${t.map(([k, n]) => `${key(k)}:${isLeaf(n) ? n[0].compact(n[1]) : compactOf(n)}`).join(",")}}`;
+  const prettyOf = (t: JsonTree, indent: number): string => {
+    const items = t.map(
+      ([k, n]) =>
+        `${tabs(indent + 1)}${key(k)}: ${isLeaf(n) ? n[0].pretty(n[1], indent + 1) : prettyOf(n, indent + 1)}`,
+    );
+    return `{\n${items.join(",\n")}\n${tabs(indent)}}`;
+  };
+  const objectOf = (t: JsonTree): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const [k, n] of t)
+      setKey(out, v ? validUtf8Text(k) : k, isLeaf(n) ? n[0].value(n[1]) : objectOf(n));
+    return out;
+  };
+  return {
+    compact: (row) => compactOf(tree(row)),
+    pretty: (row, indent) => prettyOf(tree(row), indent),
+    text: noText(c.type),
+    quoted: noText(c.type),
+    value: (row) => objectOf(tree(row)),
+  };
+}
+
 /** A column with a null map: `isNull(row)`, else the inner renderer at `at(row)`. */
 function maybeNull(
   inner: Renderer,
@@ -845,6 +979,10 @@ export function compile(c: Column<unknown>, d: JsonOutputDefaults, v: boolean): 
     return { ...r, value, fill };
   }
   if (c instanceof SimpleAggregateFunctionColumn) return compile(c.inner, d, v);
+  if (c instanceof VariantColumn) return variant(c, d, v);
+  if (c instanceof DynamicColumn) return variant(c.variant, d, v);
+  if (c instanceof SharedVariantColumn) return shared(c, d, v);
+  if (c instanceof JsonColumn) return json(c, d, v);
   if (c instanceof ArrayColumn) return array(c, d, v);
   if (c instanceof MapColumn) return map(c, d, v);
   if (c instanceof TupleColumn) return tuple(c, d, v);

@@ -117,12 +117,15 @@ Every intentional difference between `chconn/compat` and the official client.
     the official client opens a new socket.
   - `stream()` emits one `Row[]` per Native block; a server error mid-result comes after the rows of the blocks
     before it.
-  - Types the renderer does not print yet: a result with `Variant`, `Dynamic` or `JSON` throws the renderer's
-    `RangeError` naming the type, and one with `AggregateFunction`, which chconn's core does not decode, its
-    `UnsupportedTypeError`; over HTTP the official output passes through. Every
-    other type, including `Nothing` (the type of `NULL`, `[]` and `map()`), `Interval*`, `BFloat16`, `Time`,
-    `Time64`, `SimpleAggregateFunction`, the geo types and the empty `Tuple()`, is decoded and rendered as the
-    server prints it.
+  - A result with `AggregateFunction`, which chconn's core does not decode, throws its `UnsupportedTypeError`;
+    over HTTP the official output passes through. Every other type, including `Nothing` (the type of `NULL`,
+    `[]` and `map()`), `Interval*`, `BFloat16`, `Time`, `Time64`, `SimpleAggregateFunction`, the geo types, the
+    empty `Tuple()`, `Variant`, `Dynamic` and `JSON`, is decoded and rendered as the server prints it.
+  - A `Dynamic` value in the shared variant (types beyond `max_types`) or a `JSON` path in shared data (paths
+    beyond `max_dynamic_paths`) that chconn cannot print exactly throws the renderer's `RangeError`: a
+    `DateTime64` finer than milliseconds, or a string that is not valid UTF-8, held there.
+  - Pretty `JSON` is printed in the layout of 26.3 and 26.8. 25.8 spreads every array over lines and writes a
+    `JSON` column's keys as `"key" : value`; the tokens are the same.
   - A single result block over 256 MiB rejects with chconn's `MaxPendingBytesError` (a `DecodeError`, from the
     root entry; compat has no option for the cap), and the next statement runs. Over HTTP the server's text passes
     through with no cap.

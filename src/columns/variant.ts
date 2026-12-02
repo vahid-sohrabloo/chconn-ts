@@ -94,6 +94,11 @@ export class VariantColumn implements Column<VariantValue | null> {
     return this.disc.subarray(0, this.len);
   }
 
+  /** @internal Each row's row in its variant column: view of exactly `length` rows. */
+  get positions(): Uint32Array {
+    return this.pos.subarray(0, this.len);
+  }
+
   at(i: number): VariantValue | null {
     this.checkIndex(i);
     const d = this.disc[i] as number;

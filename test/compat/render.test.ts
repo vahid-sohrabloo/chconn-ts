@@ -17,11 +17,13 @@ import {
 import { Block } from "../../src/format/block.js";
 import {
   BFloat16Column,
+  createColumn,
   DateTimeColumn,
   Float32Column,
   Float64Column,
   Int64Column,
   IntervalColumn,
+  JsonColumn,
   LowCardinalityColumn,
   MapColumn,
   NativeReader,
@@ -33,6 +35,7 @@ import {
   UInt8Column,
   UInt64Column,
 } from "../../src/index.js";
+import { ByteReader } from "../../src/internal/bytes.js";
 import { referenceFloat32Text } from "./float32-reference.js";
 
 // Fixtures: tools/capture-json-output.mjs (ClickHouse 26.8, server TZ America/New_York).
@@ -84,6 +87,8 @@ describe("JSON text rendering of Native blocks equals ClickHouse 26.8", () => {
       "composite",
       "datetime",
       "decimals",
+      "dynamic",
+      "dynamic_shared",
       "empty",
       "empty_tuple",
       "float32_hard",
@@ -94,6 +99,7 @@ describe("JSON text rendering of Native blocks equals ClickHouse 26.8", () => {
       "header_utf8",
       "integers",
       "intervals",
+      "json",
       "limit_only",
       "map_keys",
       "misc",
@@ -109,6 +115,8 @@ describe("JSON text rendering of Native blocks equals ClickHouse 26.8", () => {
       "strings",
       "time",
       "totals_extremes",
+      "variant",
+      "vdj_quoted",
     ]);
   });
 
@@ -403,6 +411,43 @@ describe("named Tuple keys", () => {
     const t = new TupleColumn([u], ["k\uFFFD\uFFFDz"]);
     expect(compile(t, DEFAULTS, true).compact(0)).toBe('{"k\uFFFDz":1}');
     expect(compile(t, DEFAULTS, false).compact(0)).toBe('{"k\uFFFD\uFFFDz":1}');
+  });
+});
+
+describe("Variant, Dynamic and JSON", () => {
+  it("print a JSON path that is both a value and an object as two keys, as the server does", () => {
+    const j = new JsonColumn();
+    j.append({ a: 1, "a.b": 2, "a-c": 3 });
+    const r = compile(j, DEFAULTS, false);
+    expect(r.compact(0)).toBe('{"a":1,"a-c":3,"a":{"b":2}}');
+    expect(r.pretty(0, 3)).toBe(
+      '{\n\t\t\t\t"a": 1,\n\t\t\t\t"a-c": 3,\n\t\t\t\t"a": {\n\t\t\t\t\t"b": 2\n\t\t\t\t}\n\t\t\t}',
+    );
+    expect(r.value(0)).toStrictEqual(JSON.parse(r.compact(0)));
+  });
+
+  it("print an empty JSON object over two lines in pretty JSON, as the server does", () => {
+    const j = new JsonColumn();
+    j.append({});
+    expect(compile(j, DEFAULTS, false).compact(0)).toBe("{}");
+    expect(compile(j, DEFAULTS, false).pretty(0, 3)).toBe("{\n\n\t\t\t}");
+  });
+
+  it("have no text form, which only a Map key would need", () => {
+    const v = createColumn("Variant(String, UInt8)");
+    v.append({ type: "UInt8", value: 1 });
+    expect(() => compile(v, DEFAULTS, false).text(0)).toThrow(RangeError);
+    expect(() => compile(v, DEFAULTS, false).quoted(0)).toThrow(RangeError);
+  });
+
+  it("refuse a shared value they cannot print exactly: a DateTime64 finer than milliseconds", () => {
+    // Dynamic with no types of its own: one row in the shared variant, DateTime64(6) tick 1.
+    const bytes = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0x13, 6];
+    const d = createColumn("Dynamic");
+    const r = new ByteReader(new Uint8Array([...bytes, 1, 0, 0, 0, 0, 0, 0, 0]));
+    d.readPrefix(r);
+    d.decode(r, 1);
+    expect(() => compile(d, DEFAULTS, false).compact(0)).toThrow(/DateTime64\(6\)/);
   });
 });
 

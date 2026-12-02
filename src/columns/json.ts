@@ -4,7 +4,7 @@ import type { Column } from "./column.js";
 import { DynamicColumn } from "./dynamic.js";
 import { MapColumn } from "./map.js";
 import { NullableColumn } from "./nullable.js";
-import { decodeSharedValue, setPath } from "./shared-variant.js";
+import { decodeSharedValue, JsonPaths, setPath } from "./shared-variant.js";
 import { StringColumn } from "./string.js";
 import { quote, quoteIdent, quoteJsonPath } from "./type-parser.js";
 import { VariantColumn, type VariantValue } from "./variant.js";
@@ -173,6 +173,21 @@ export class JsonColumn implements Column<Record<string, unknown>> {
     return this.rows;
   }
 
+  /** @internal The typed paths and their columns, sorted by path. */
+  get typedColumns(): readonly (readonly [string, Column<unknown>])[] {
+    return this.typedPaths.map((p, i) => [p, this.typed[i] as Column<unknown>] as const);
+  }
+
+  /** @internal The dynamic paths and their columns. */
+  get dynamicColumns(): ReadonlyMap<string, DynamicColumn> {
+    return this.dynamic;
+  }
+
+  /** @internal Shared data: Map(String, String) of each row's paths and binary values. */
+  get sharedData(): MapColumn<string, string> {
+    return this.shared;
+  }
+
   at(i: number): Record<string, unknown> {
     if (i < 0 || i >= this.rows) {
       throw new RangeError(`index ${i} out of range [0, ${this.rows})`);
@@ -197,10 +212,17 @@ export class JsonColumn implements Column<Record<string, unknown>> {
   }
 
   append(value: Record<string, unknown>): void {
-    if (!isPlainObject(value)) throw new RangeError("JSON expects a plain object");
     const typedValues = new Map<number, unknown>();
-    const dynamicValues = new Map<string, VariantValue>();
-    this.flatten(value, "", typedValues, dynamicValues);
+    let dynamicValues = new Map<string, VariantValue>();
+    if (value instanceof JsonPaths) {
+      for (const [path, v] of value.typed) {
+        const k = this.typedIndex.get(path);
+        if (k === undefined) throw new RangeError(`${this.type} has no typed path ${path}`);
+        typedValues.set(k, v);
+      }
+      dynamicValues = value.dynamic;
+    } else if (!isPlainObject(value)) throw new RangeError("JSON expects a plain object");
+    else this.flatten(value, "", typedValues, dynamicValues);
     const rows = this.rows;
     const added: string[] = [];
     try {
