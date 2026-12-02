@@ -117,8 +117,9 @@ Every intentional difference between `chconn/compat` and the official client.
     the official client opens a new socket.
   - `stream()` emits one `Row[]` per Native block; a server error mid-result comes after the rows of the blocks
     before it.
-  - Types chconn's core does not decode yet: a result with `Variant`, `Dynamic`, `JSON` or `AggregateFunction`
-    throws chconn's `UnsupportedTypeError` naming the type; over HTTP the official output passes through. Every
+  - Types the renderer does not print yet: a result with `Variant`, `Dynamic` or `JSON` throws the renderer's
+    `RangeError` naming the type, and one with `AggregateFunction`, which chconn's core does not decode, its
+    `UnsupportedTypeError`; over HTTP the official output passes through. Every
     other type, including `Nothing` (the type of `NULL`, `[]` and `map()`), `Interval*`, `BFloat16`, `Time`,
     `Time64`, `SimpleAggregateFunction`, the geo types and the empty `Tuple()`, is decoded and rendered as the
     server prints it.
