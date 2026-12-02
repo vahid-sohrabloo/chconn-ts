@@ -231,6 +231,78 @@ describe.each(TRANSPORTS)("Variant, Dynamic and JSON over %s (integration)", (tr
     await conn.exec(`DROP TABLE ${t}`);
   });
 
+  it("reads blocks whose Dynamic types and JSON paths differ, also into reused columns", async () => {
+    const conn = await open();
+    const sql = `SELECT number::UInt8 AS n,
+      multiIf(number = 0, 1::Int64::Dynamic, number = 1, 'a'::Dynamic, [1.5]::Array(Float64)::Dynamic) AS d,
+      multiIf(number = 0, '{"a":1}', number = 1, '{"b":{"c":"x"}}', '{"a":"s","d":[1]}')::JSON AS j
+      FROM numbers(3) ORDER BY n`;
+    const settings = { max_block_size: 1 };
+    const want = [
+      [0, { type: "Int64", value: 1n }, { a: 1n }],
+      [1, { type: "String", value: "a" }, { b: { c: "x" } }],
+      [2, { type: "Array(Float64)", value: [1.5] }, { a: "s", d: [1n] }],
+    ];
+    expect(await rows(conn, sql, settings)).toEqual(want);
+    const into = [createColumn("UInt8"), createColumn("Dynamic"), createColumn("JSON")];
+    const got: unknown[][] = [];
+    let blocks = 0;
+    for await (const b of await conn.query(sql, { settings, into })) {
+      blocks++;
+      expect(b.columns).toEqual(into);
+      for (let i = 0; i < b.rows; i++) got.push(b.columns.map((c) => c.at(i)));
+    }
+    expect(blocks).toBe(3);
+    expect(got).toEqual(want);
+  });
+
+  it("selects JSON values held in JSON shared data and Dynamic shared variants", async () => {
+    const conn = await open();
+    expect(
+      await rows(
+        conn,
+        `SELECT '{"a":[{"b":1},{"c":["x"]}],"d":{"e":1}}'::JSON(max_dynamic_paths=0),
+          map('k', 'v'::Dynamic, 'n', NULL::Dynamic)::Dynamic(max_types=0)`,
+      ),
+    ).toEqual([
+      [
+        { a: [{ b: 1n }, { c: ["x"] }], d: { e: 1n } },
+        {
+          type: "Map(String, Dynamic)",
+          value: new Map<string, unknown>([
+            ["k", { type: "String", value: "v" }],
+            ["n", null],
+          ]),
+        },
+      ],
+    ]);
+  });
+
+  it("inserts into a JSON typed path named SKIP, and infers integers past Int64", async () => {
+    const conn = await open();
+    const t = `chconn_ts_json_skip_${transport}`;
+    await conn.exec(`DROP TABLE IF EXISTS ${t}`);
+    await conn.exec(`CREATE TABLE ${t} (j JSON(\`SKIP\` UInt8)) ENGINE = Memory`);
+    const j = createColumn("JSON(`SKIP` UInt8)");
+    expect(j.type).toBe("JSON(`SKIP` UInt8)");
+    j.append({ SKIP: 3, big: 2 ** 63, huge: 1e20, list: [1, 2 ** 63] });
+    await conn.insert(`INSERT INTO ${t} VALUES`, { j });
+    expect(
+      await rows(
+        conn,
+        `SELECT j, dynamicType(j.big), dynamicType(j.huge), dynamicType(j.list) FROM ${t}`,
+      ),
+    ).toEqual([
+      [
+        { SKIP: 3, big: 1n << 63n, huge: 1e20, list: [1n, 1n << 63n] },
+        "UInt64",
+        "Float64",
+        "Array(UInt64)",
+      ],
+    ]);
+    await conn.exec(`DROP TABLE ${t}`);
+  });
+
   it("throws DecodeError for the flattened and string serializations", async () => {
     // A decode error leaves the connection unusable: a fresh one for each query.
     const flat = { output_format_native_use_flattened_dynamic_and_json_serialization: 1 };
