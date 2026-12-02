@@ -4,9 +4,11 @@ import { BFloat16Column } from "./bfloat16.js";
 import type { Column } from "./column.js";
 import { Date32Column, DateColumn, DateTime64Column, DateTimeColumn } from "./datetime.js";
 import { DecimalColumn } from "./decimal.js";
+import { DynamicColumn } from "./dynamic.js";
 import { EnumColumn } from "./enum.js";
 import { INTERVAL_UNITS, IntervalColumn, type IntervalUnit } from "./interval.js";
 import { IPv4Column, IPv6Column } from "./ip.js";
+import { JsonColumn, type JsonParams } from "./json.js";
 import { LowCardinalityColumn } from "./low-cardinality.js";
 import { MapColumn } from "./map.js";
 import { NothingColumn } from "./nothing.js";
@@ -36,6 +38,7 @@ import {
   type TypeNode,
 } from "./type-parser.js";
 import { UUIDColumn } from "./uuid.js";
+import { VariantColumn } from "./variant.js";
 import { Int128Column, Int256Column, UInt128Column, UInt256Column } from "./wide.js";
 
 type Make = () => Column<unknown>;
@@ -91,6 +94,9 @@ const COMPOSITE = new Set([
   "Nested",
   "LowCardinality",
   "Point",
+  "Variant",
+  "Dynamic",
+  "JSON",
   ...GEO_ARRAYS.keys(),
 ]);
 
@@ -230,9 +236,39 @@ class Factory {
         // Keep ClickHouse's canonical Nested(...) string rather than Array(Tuple(...)).
         return new ArrayColumn(tuple, `Nested${tuple.type.slice("Tuple".length)}`);
       }
+      case "Variant":
+        if (args.length === 0) this.bad(node, "expected at least 1 type");
+        return new VariantColumn(args.map((a) => this.build(this.inner(node, a), depth + 1)));
+      case "Dynamic":
+        if (args.length > 1 || (args[0] && this.setting(node, args[0]) !== "max_types")) {
+          this.bad(node, "expected no argument or max_types=N");
+        }
+        return new DynamicColumn(formatType(node));
+      case "JSON":
+        return this.json(node, depth);
       default:
         throw new UnsupportedTypeError(this.full, name);
     }
+  }
+
+  /** The name of a `name=value` argument. */
+  private setting(node: TypeNode, arg: TypeArg): string {
+    if (arg.kind !== "setting") this.bad(node, "expected a name=value argument");
+    return arg.name;
+  }
+
+  private json(node: TypeNode, depth: number): JsonColumn {
+    const typed: [string, Column<unknown>][] = [];
+    const params: JsonParams = { skip: [], skipRegexp: [] };
+    for (const a of node.args) {
+      if (a.kind === "named") typed.push([a.name, this.build(a.node, depth + 1)]);
+      else if (a.kind === "skip") (a.regexp ? params.skipRegexp : params.skip)?.push(a.value);
+      else if (a.kind !== "setting") this.bad(node, "expected typed paths, settings and SKIPs");
+      else if (a.name === "max_dynamic_paths") params.maxDynamicPaths = a.value;
+      else if (a.name === "max_dynamic_types") params.maxDynamicTypes = a.value;
+      else this.bad(node, `unknown parameter ${a.name}`);
+    }
+    return new JsonColumn(typed, params);
   }
 
   private tuple(node: TypeNode, depth: number): TupleColumn {
