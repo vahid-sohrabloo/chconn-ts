@@ -476,6 +476,36 @@ describe("Variant, Dynamic and JSON", () => {
     }
   });
 
+  it("print JSON keys from their bytes: U+FFFD, invalid UTF-8 and a byte order mark", () => {
+    // V1 prefix with paths "\uFFFD", "\uFFFD\uFFFD", "\uFEFFa", "a" and b 0xFF 0xFE, each Dynamic(Int8).
+    const paths = [
+      [0xef, 0xbf, 0xbd],
+      [0xef, 0xbf, 0xbd, 0xef, 0xbf, 0xbd],
+      [0xef, 0xbb, 0xbf, 0x61],
+      [0x61],
+      [0x62, 0xff, 0xfe],
+    ];
+    const dyn = [1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 4, ...Buffer.from("Int8"), 0, 0, 0, 0, 0, 0, 0, 0];
+    const bytes = [0, 0, 0, 0, 0, 0, 0, 0, 5, 5];
+    for (const p of paths) bytes.push(p.length, ...p);
+    for (const _ of paths) bytes.push(...dyn);
+    paths.forEach((_, i) => {
+      bytes.push(0, i); // discriminator Int8, value i
+    });
+    bytes.push(0, 0, 0, 0, 0, 0, 0, 0); // no shared data
+    const j = new JsonColumn();
+    const r = new ByteReader(new Uint8Array(bytes));
+    j.readPrefix(r);
+    j.decode(r, 1);
+    expect(r.remaining()).toBe(0);
+    const valid = compile(j, DEFAULTS, true);
+    // Sorted by bytes; JSON and JSONCompact replace the invalid bytes with one U+FFFD.
+    expect(valid.compact(0)).toBe('{"a":3,"b\uFFFD":4,"\uFEFFa":2,"\uFFFD":0,"\uFFFD\uFFFD":1}');
+    expect(compile(j, DEFAULTS, false).compact(0)).toBe(
+      '{"a":3,"b\uFFFD\uFFFD":4,"\uFEFFa":2,"\uFFFD":0,"\uFFFD\uFFFD":1}',
+    );
+  });
+
   it("print a JSON path's %2E as a dot with json_type_escape_dots_in_keys", () => {
     const j = new JsonColumn();
     j.append({ "a%2Eb": 1, x: { "y%2Ez": 2 }, "c%2e": 3 });

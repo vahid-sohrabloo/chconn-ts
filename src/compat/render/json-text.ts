@@ -825,36 +825,56 @@ function shared(c: SharedVariantColumn, d: JsonOutputDefaults, v: boolean): Rend
   };
 }
 
-/** Code point (UTF-8 byte) order, as the server sorts JSON paths. */
-function byCodePoint(a: string, b: string): number {
+/** Byte order, as the server sorts JSON paths. */
+function byBytes(a: Uint8Array, b: Uint8Array): number {
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) {
-    const x = a.codePointAt(i) as number;
-    const y = b.codePointAt(i) as number;
+    const x = a[i] as number;
+    const y = b[i] as number;
     if (x !== y) return x - y;
-    if (x > 0xffff) i++;
   }
   return a.length - b.length;
 }
+
+const encoder = new TextEncoder();
 
 /** One JSON row as a tree: each key a leaf (renderer, row) or an object, in print order. */
 type JsonTree = [key: string, node: JsonTree | [Renderer, number]][];
 
 /**
  * JSON prints every path of a row (typed paths always, NULL as null; dynamic paths and shared data
- * unless NULL), sorted by path, dotted paths as nested objects. A path that is both a value and
- * an object (`a`, `a.b`) is two keys, as the server prints it.
+ * unless NULL), sorted by path bytes, dotted paths as nested objects. A path that is both a value
+ * and an object (`a`, `a.b`) is two keys, as the server prints it. Keys are made from the path's
+ * bytes, as strings are: JSON and JSONCompact repair invalid UTF-8, the other formats pass it on.
  */
 function json(c: JsonColumn, d: JsonOutputDefaults, v: boolean): Renderer {
-  const typed = c.typedColumns.map(([p, col]) => [p, compile(col, d, v)] as const);
-  const dynamic = [...c.dynamicColumns].map(([p, col]) => [p, compile(col, d, v), col] as const);
+  const typed = c.typedColumns.map(([p, col]) => [encoder.encode(p), compile(col, d, v)] as const);
+  const dynamic = [...c.dynamicColumns].map(
+    ([p, col]) => [c.dynamicPathBytes(p) ?? encoder.encode(p), compile(col, d, v), col] as const,
+  );
   const sharedData = c.sharedData;
   const keys = sharedData.keyColumn as StringColumn;
   const values = sharedData.valueColumn as StringColumn;
   const offsets = sharedData.offsets;
-  const key = (k: string): string => jsonString(v ? validUtf8Text(k) : k);
+  /** A key from a path segment's bytes. */
+  const keyText = (b: Uint8Array): string => {
+    const k = v ? validUtf8(b) : decoder.decode(b);
+    return d.escapeDotsInKeys ? k.replaceAll("%2E", ".") : k;
+  };
+  /** A path's keys: its bytes split at each dot (a byte no multi-byte character holds). */
+  const segments = (b: Uint8Array): string[] => {
+    const out: string[] = [];
+    let from = 0;
+    for (let i = 0; i <= b.length; i++) {
+      if (i === b.length || b[i] === 0x2e) {
+        out.push(keyText(b.subarray(from, i)));
+        from = i + 1;
+      }
+    }
+    return out;
+  };
   const tree = (row: number): JsonTree => {
-    const leaves: [string, Renderer, number][] = [];
+    const leaves: [Uint8Array, Renderer, number][] = [];
     for (const [p, r] of typed) leaves.push([p, r, row]);
     for (const [p, r, col] of dynamic) {
       if (col.variant.discriminators[row] !== 255) leaves.push([p, r, row]);
@@ -862,13 +882,12 @@ function json(c: JsonColumn, d: JsonOutputDefaults, v: boolean): Renderer {
     const [start, end] = span(offsets, row);
     for (let j = start; j < end; j++) {
       const r = sharedRenderer(values.bytesAt(j), d, v);
-      if (r !== undefined) leaves.push([keys.at(j), r, 0]);
+      if (r !== undefined) leaves.push([keys.bytesAt(j), r, 0]);
     }
-    leaves.sort((a, b) => byCodePoint(a[0], b[0]));
+    leaves.sort((a, b) => byBytes(a[0], b[0]));
     const root: JsonTree = [];
     for (const [path, r, at] of leaves) {
-      let parts = path.split(".");
-      if (d.escapeDotsInKeys) parts = parts.map((p) => p.replaceAll("%2E", "."));
+      const parts = segments(path);
       let cur = root;
       for (let i = 0; i < parts.length - 1; i++) {
         const last = cur[cur.length - 1];
@@ -887,18 +906,17 @@ function json(c: JsonColumn, d: JsonOutputDefaults, v: boolean): Renderer {
   const isLeaf = (n: JsonTree | [Renderer, number]): n is [Renderer, number] =>
     typeof n[1] === "number";
   const compactOf = (t: JsonTree): string =>
-    `{${t.map(([k, n]) => `${key(k)}:${isLeaf(n) ? n[0].compact(n[1]) : compactOf(n)}`).join(",")}}`;
+    `{${t.map(([k, n]) => `${jsonString(k)}:${isLeaf(n) ? n[0].compact(n[1]) : compactOf(n)}`).join(",")}}`;
   const prettyOf = (t: JsonTree, indent: number): string => {
     const items = t.map(
       ([k, n]) =>
-        `${tabs(indent + 1)}${key(k)}: ${isLeaf(n) ? n[0].pretty(n[1], indent + 1) : prettyOf(n, indent + 1)}`,
+        `${tabs(indent + 1)}${jsonString(k)}: ${isLeaf(n) ? n[0].pretty(n[1], indent + 1) : prettyOf(n, indent + 1)}`,
     );
     return `{\n${items.join(",\n")}\n${tabs(indent)}}`;
   };
   const objectOf = (t: JsonTree): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
-    for (const [k, n] of t)
-      setKey(out, v ? validUtf8Text(k) : k, isLeaf(n) ? n[0].value(n[1]) : objectOf(n));
+    for (const [k, n] of t) setKey(out, k, isLeaf(n) ? n[0].value(n[1]) : objectOf(n));
     return out;
   };
   return {

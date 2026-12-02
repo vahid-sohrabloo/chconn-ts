@@ -161,6 +161,8 @@ export class JsonColumn implements Column<Record<string, unknown>> {
   /** `skipRegexp` compiled, on the first append that needs it. */
   private skipRe: RegExp[] | undefined;
   private dynamic = new Map<string, DynamicColumn>();
+  /** The bytes of the dynamic paths read by readPrefix, which may not be valid UTF-8. */
+  private pathBytes = new Map<string, Uint8Array>();
   private shared = new MapColumn(new StringColumn(), new StringColumn());
   private rows = 0;
 
@@ -200,6 +202,11 @@ export class JsonColumn implements Column<Record<string, unknown>> {
   /** @internal The dynamic paths and their columns. */
   get dynamicColumns(): ReadonlyMap<string, DynamicColumn> {
     return this.dynamic;
+  }
+
+  /** @internal The bytes of a dynamic path as the server sent them, where it did. */
+  dynamicPathBytes(path: string): Uint8Array | undefined {
+    return this.pathBytes.get(path);
   }
 
   /** @internal Shared data: Map(String, String) of each row's paths and binary values. */
@@ -356,7 +363,16 @@ export class JsonColumn implements Column<Record<string, unknown>> {
       }
       if (version === V1) r.uvarint(); // max dynamic paths
       const paths: string[] = [];
-      for (let n = r.uvarint(); n > 0; n--) paths.push(r.stringWithBom());
+      const pathBytes = new Map<string, Uint8Array>();
+      for (let n = r.uvarint(); n > 0; n--) {
+        const b = r.stringBytes();
+        const p = pathDecoder.decode(b);
+        if (pathBytes.has(p)) {
+          throw new DecodeError(`JSON paths that are not valid UTF-8 read as the same path ${p}`);
+        }
+        paths.push(p);
+        pathBytes.set(p, b.slice());
+      }
       for (const c of this.typed) c.readPrefix(r);
       const dynamic = new Map<string, DynamicColumn>();
       for (const p of paths) {
@@ -366,6 +382,7 @@ export class JsonColumn implements Column<Record<string, unknown>> {
       }
       this.shared.readPrefix(r);
       this.dynamic = dynamic;
+      this.pathBytes = pathBytes;
     } catch (e) {
       r.offset = begin;
       throw e;
