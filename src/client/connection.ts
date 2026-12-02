@@ -786,6 +786,38 @@ export class TcpConnection implements Connection {
   }
 
   /**
+   * @internal Ends an INSERT the server answered with an exception after data was sent. The
+   * server closes the connection when that exception came from data it could not read, and keeps
+   * it otherwise (a constraint, say): a ping, answered within `cancelTimeoutMs`, tells which.
+   * Idle if it is answered, otherwise closed. Never rejects.
+   */
+  async endAfterDataError(): Promise<void> {
+    if (this.current !== "busy") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ms = this.options.cancelTimeoutMs;
+    const timeout = new Promise<"timeout">((resolve) => {
+      if (ms !== Number.POSITIVE_INFINITY) timer = setTimeout(() => resolve("timeout"), ms);
+    });
+    try {
+      if ((await Promise.race([this.send(encodePing), timeout])) === "timeout") {
+        return this.endStatement(false);
+      }
+      for (;;) {
+        const m = await Promise.race([this.next(), timeout]);
+        if (m === "timeout") return this.endStatement(false);
+        if (m.kind === "pong") return this.endStatement(true);
+        if (m.kind !== "progress" && m.kind !== "log" && m.kind !== "profileEvents") {
+          return this.endStatement(false);
+        }
+      }
+    } catch {
+      this.endStatement(false);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
    * @internal Cancels the running statement: sends Cancel, then drains until
    * EndOfStream or an exception, within `cancelTimeoutMs`. Ends the statement: idle if the drain
    * finished in time, otherwise the socket is destroyed and the connection closed. Never rejects.

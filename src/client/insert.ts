@@ -364,7 +364,13 @@ export class InsertStream implements AsyncDisposable {
             this.finish(true);
             return undefined;
           case "exception":
-            this.finish(true);
+            if (this.dataPackets > 0 && this.conn.endAfterDataError !== undefined) {
+              // The server may have closed the connection: check before it is reused.
+              this.done = true;
+              this.opts.signal?.removeEventListener("abort", this.onAbort);
+              await this.conn.endAfterDataError();
+              this.settleFinished();
+            } else this.finish(true);
             throw m.error;
           case "progress":
             this.opts.onProgress?.(m.progress);
