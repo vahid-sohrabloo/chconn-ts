@@ -369,8 +369,9 @@ export class InsertStream implements AsyncDisposable {
               this.done = true;
               const signal = this.opts.signal;
               signal?.removeEventListener("abort", this.onAbort);
-              await this.conn.endAfterDataError(signal);
-              this.settleFinished();
+              // As a cancel does: disposing meanwhile waits for it.
+              this.ending = this.conn.endAfterDataError(signal).finally(this.settleFinished);
+              await this.ending;
               if (signal?.aborted) throw signal.reason;
             } else this.finish(true);
             throw m.error;
